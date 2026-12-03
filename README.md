@@ -18,5 +18,10 @@ Each calling repo needs two Dependabot secrets: `CLAUDE_CODE_OAUTH_TOKEN` (or
 
 Callers pin a commit SHA with a version comment
 (`uses: m1-5ha/ci-shared/.github/workflows/dependabot-review.yml@<sha> # v1.1.0`).
-Tag every change (`git tag v1.1.0 && git push --tags`): the callers' Dependabot
-opens a bump PR, which the new version then reviews itself before it merges.
+Tag every change (`git tag v1.2.0 && git push --tags`): the callers' Dependabot
+opens a bump PR. Claude reviews it, but it is never auto-merged: that PR already
+runs the new version, which would otherwise approve and merge itself. Read the
+diff and merge it by hand.
+
+Every caller run starts with a `Secrets valid` job: a missing secret, or a merge
+token that cannot read the repo, fails it in seconds with the fix in the message.

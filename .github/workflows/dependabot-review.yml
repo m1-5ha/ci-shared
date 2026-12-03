@@ -24,6 +24,7 @@ name: Dependabot review
 #       issues: write
 #     uses: m1-5ha/ci-shared/.github/workflows/dependabot-review.yml@<sha> # v1.0.0
 #     with:
+#       show-full-output: true # private repos only
 #       repo-context: |
 #         What this repo is, which checks already passed, where to look.
 #     secrets:
@@ -58,18 +59,59 @@ on:
         description: Claude model for the review.
         type: string
         default: sonnet
+      show-full-output:
+        description: Print Claude's full output in the log. Only for private callers; it would leak into a public repo's logs.
+        type: boolean
+        default: false
     secrets:
       CLAUDE_CODE_OAUTH_TOKEN:
         required: false
       ANTHROPIC_API_KEY:
         required: false
+      # Not `required`: a caller that forgets to pass it should get the clear
+      # preflight error below, not a generic "secret not supplied".
       DEPENDABOT_MERGE_TOKEN:
-        required: true
+        required: false
 
 permissions: {}
 
 jobs:
+  # Fails in seconds, with the fix in the message, when a Dependabot secret is
+  # missing. Without it, the review would spend its turns and then fail deep in
+  # claude-code-action or at the merge.
+  preflight:
+    name: Secrets valid
+    if: github.event_name == 'pull_request' && github.actor == 'dependabot[bot]' && github.event.pull_request.user.login == 'dependabot[bot]'
+    runs-on: ubuntu-latest
+    timeout-minutes: 2
+    permissions: {}
+    steps:
+      - env:
+          HAS_CLAUDE: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN != '' || secrets.ANTHROPIC_API_KEY != '' }}
+          HAS_MERGE: ${{ secrets.DEPENDABOT_MERGE_TOKEN != '' }}
+          MERGE_TOKEN: ${{ secrets.DEPENDABOT_MERGE_TOKEN }}
+          SETTINGS_URL: ${{ github.server_url }}/${{ github.repository }}/settings/secrets/dependabot
+        run: |
+          missing=0
+          if [ "$HAS_CLAUDE" != "true" ]; then
+            echo "::error title=Missing Dependabot secret::Add CLAUDE_CODE_OAUTH_TOKEN (from \`claude setup-token\`) or ANTHROPIC_API_KEY as a Dependabot secret: $SETTINGS_URL"
+            missing=1
+          fi
+          if [ "$HAS_MERGE" != "true" ]; then
+            echo "::error title=Missing Dependabot secret::Add DEPENDABOT_MERGE_TOKEN (fine-grained PAT on this repo: Contents, Pull requests and Workflows write) as a Dependabot secret: $SETTINGS_URL"
+            missing=1
+          elif ! GH_TOKEN="$MERGE_TOKEN" gh api "repos/$GITHUB_REPOSITORY" --jq .full_name > /dev/null; then
+            echo "::error title=Dependabot secret not usable::DEPENDABOT_MERGE_TOKEN cannot read $GITHUB_REPOSITORY (expired, revoked or not scoped to this repo). Replace it: $SETTINGS_URL"
+            missing=1
+          fi
+          if [ "$missing" = 1 ]; then
+            echo "Also check that the caller job passes these secrets to the reusable workflow."
+            exit 1
+          fi
+          echo "All Dependabot secrets present, merge token valid."
+
   review:
+    needs: preflight
     name: Review (Claude)
     # Second guard: the caller should already filter on Dependabot.
     if: github.event_name == 'pull_request' && github.actor == 'dependabot[bot]' && github.event.pull_request.user.login == 'dependabot[bot]'
@@ -88,8 +130,11 @@ jobs:
         with:
           github-token: ${{ secrets.GITHUB_TOKEN }}
 
-      # The calling repo, at the PR's merge ref.
-      - uses: actions/checkout@v7
+      # The calling repo, at the PR's merge ref. No token left in .git/config:
+      # Claude reads changelog text a PR can steer, and has Read and WebFetch.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
 
       - id: claude
         uses: anthropics/claude-code-action@4411a9e9b0283becf4b924f7bce360fd7756c78c # v1.0.290
@@ -98,8 +143,8 @@ jobs:
           claude_code_oauth_token: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
           github_token: ${{ secrets.GITHUB_TOKEN }}
           allowed_bots: "dependabot[bot],dependabot"
-          # Callers are private repos: keep Claude's output in the log so a failed review is diagnosable.
-          show_full_output: true
+          # Private callers turn this on so a failed review is diagnosable.
+          show_full_output: ${{ inputs.show-full-output }}
           prompt: |
             You review Dependabot PR #${{ github.event.pull_request.number }} in ${{ github.repository }}:
             "${{ github.event.pull_request.title }}".
@@ -153,10 +198,17 @@ jobs:
           ECOSYSTEM: ${{ steps.metadata.outputs.package-ecosystem }}
           PREVIOUS_VERSION: ${{ steps.metadata.outputs.previous-version }}
           NEW_VERSION: ${{ steps.metadata.outputs.new-version }}
+          DEPENDENCY_NAMES: ${{ steps.metadata.outputs.dependency-names }}
           DOCKER_MERGE: ${{ inputs.docker-merge }}
           SELF_WORKFLOW: ${{ inputs.self-workflow }}
         run: |
+          # A result that does not match the schema stops here: no labels, no merge.
+          if ! jq -e '(.approve | type == "boolean") and (.risk | IN("low", "medium", "high")) and (.packages | type == "array" and length > 0)' <<< "$RESULT" > /dev/null; then
+            echo "::error::Claude returned no valid verdict; the PR needs a manual look."
+            exit 1
+          fi
           approve=$(jq -r '.approve' <<< "$RESULT")
+          affected=$(jq -r '[.packages[] | select(.impact != "none" and .impact != "checked")] | length' <<< "$RESULT")
           risk=$(jq -r '.risk' <<< "$RESULT")
           risk_reason=$(jq -r '.risk_reason' <<< "$RESULT")
           not_checked=$(jq -r '.not_checked' <<< "$RESULT")
@@ -192,15 +244,32 @@ jobs:
             *:version-update:semver-patch|*:version-update:semver-minor) eligible=true ;;
           esac
 
+          # A bump of this shared workflow is never auto-merged: the PR already runs
+          # the new version, which would otherwise approve and merge itself.
+          # The diff goes through a variable: a failing `gh` then fails the step
+          # (fail closed) instead of reading as "no match" in an if.
+          hand_reason="$bump on $ECOSYSTEM is outside auto-merge"
+          pr_diff=$(gh pr diff "$PR_URL")
+          if [[ "$DEPENDENCY_NAMES" == *ci-shared* ]] || grep -q '^+.*m1-5ha/ci-shared/' <<< "$pr_diff"; then
+            eligible=false
+            hand_reason="a bump of the shared review workflow is never auto-merged"
+          fi
+          if [ "$affected" != 0 ]; then
+            hand_reason="a package is marked as affecting us"
+          fi
+          if [ "$risk" = high ]; then
+            hand_reason="risk rated high"
+          fi
+
           # Decision labels: claude:auto-merge, claude:out-of-scope, claude:rejected.
           merge=false
-          if [ "$approve" = "true" ] && [ "$eligible" = "true" ] && [ "$risk" != "high" ]; then
+          if [ "$approve" = "true" ] && [ "$eligible" = "true" ] && { [ "$risk" = low ] || [ "$risk" = medium ]; } && [ "$affected" = 0 ]; then
             merge=true
             decision="auto-merge"
             decision_text="✅ Approved, auto-merging"
           elif [ "$approve" = "true" ]; then
             decision="out-of-scope"
-            decision_text="👀 Approved, merge by hand ($bump on $ECOSYSTEM is outside auto-merge)"
+            decision_text="👀 Approved, merge by hand ($hand_reason)"
           else
             decision="rejected"
             decision_text="⛔ Not approved, needs a look"
