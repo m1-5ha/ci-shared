@@ -1,0 +1,15 @@
+# Keeps the actions the shared workflows use (fetch-metadata, checkout,
+# claude-code-action) current. A bump here reaches the callers only when a new
+# tag is cut and their own Dependabot bumps the pinned SHA.
+version: 2
+updates:
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly
+    commit-message:
+      prefix: ci
+    groups:
+      actions:
+        patterns:
+          - "*"
