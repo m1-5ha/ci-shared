@@ -1,0 +1,6 @@
+# Files that carry behaviour described by openspec/specs/.
+# A change to one of them needs an OpenSpec change, or a "Spec: none <reason>"
+# line in a commit message (spec-check.sh). Shell `case` globs: `*` matches `/`.
+# Start narrow (the domains you have specs for) and widen as specs grow.
+
+# src/features/billing/*

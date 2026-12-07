@@ -1,0 +1,13 @@
+{
+  "$schema": "https://anthropic.com/claude-code/marketplace.schema.json",
+  "name": "m1-5ha",
+  "description": "Shared Claude Code plugins for every project.",
+  "owner": { "name": "m1-5ha" },
+  "plugins": [
+    {
+      "name": "factory",
+      "source": "./plugins/factory",
+      "description": "Software factory: sizes each change, runs spec, test-first implementation and specialist reviews to match, and blocks the end of a turn until the project's gate is green."
+    }
+  ]
+}

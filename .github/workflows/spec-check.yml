@@ -1,0 +1,60 @@
+name: Spec check
+
+# Reusable workflow: fails a PR that changes files listed in the caller's
+# .claude/factory/spec-paths.txt without an OpenSpec change under openspec/,
+# unless a commit message in the PR has a "Spec: none <reason>" line.
+# The script is the caller's own copy (.claude/factory/spec-check.sh, written by
+# the factory plugin's /factory-init), so this workflow needs no secret.
+#
+# Caller (one job in the repo's PR workflow):
+#
+#   spec-check:
+#     if: github.event_name == 'pull_request' && github.actor != 'dependabot[bot]'
+#     permissions:
+#       contents: read
+#     uses: m1-5ha/ci-shared/.github/workflows/spec-check.yml@<sha> # v1.2.0
+#     with:
+#       warn-only: false
+
+on:
+  workflow_call:
+    inputs:
+      warn-only:
+        description: Report missing specs as a warning instead of failing.
+        type: boolean
+        default: false
+
+permissions: {}
+
+jobs:
+  spec-check:
+    name: Spec check
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - env:
+          BASE: ${{ github.event.pull_request.base.sha }}
+          HEAD: ${{ github.event.pull_request.head.sha }}
+          WARN: ${{ inputs.warn-only }}
+        run: |
+          if [ ! -x .claude/factory/spec-check.sh ]; then
+            echo "::notice::No .claude/factory/spec-check.sh in this repo (run /factory-init): nothing to check."
+            exit 0
+          fi
+          flag=""
+          [ "$WARN" = "true" ] && flag="--warn"
+          out=$(.claude/factory/spec-check.sh $flag "$BASE" "$HEAD") && rc=0 || rc=$?
+          [ -n "$out" ] && echo "$out"
+          if [ -n "$out" ]; then
+            level=error; [ "$rc" = 0 ] && level=warning
+            echo "::$level title=Spec check::Behaviour files changed without an OpenSpec change. See the log for the list."
+          fi
+          exit $rc

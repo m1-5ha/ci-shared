@@ -1,0 +1,9 @@
+{
+  "name": "factory",
+  "displayName": "Factory",
+  "version": "1.0.0",
+  "description": "Sizes each change (S/M/L), runs the matching pipeline (OpenSpec spec, test writer, implementer, specialist reviewers) and blocks the end of a turn until the project's gate is green. Driven by a per-project profile in .claude/factory/.",
+  "author": { "name": "m1-5ha" },
+  "license": "MIT",
+  "keywords": ["spec-driven", "openspec", "tdd", "code-review", "multi-agent", "quality-gate"]
+}
