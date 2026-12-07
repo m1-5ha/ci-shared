@@ -35,6 +35,14 @@ minimum. When unsure between two sizes, take the bigger one.
 Say the size in one line with the reason, e.g. `Size: L (touches lib/src/purchases/, a
 risk path)`. Do not ask the user to confirm the size.
 
+Size from the code, not only the request: before deciding, find the files the change will
+touch (grep, LSP, the profile's paths). A request that sounds small can land on a risk path.
+
+**Re-check after implementing.** Look at the actual diff (`git diff --stat` plus the paths).
+If it touches a path that lifts the size, or adds behaviour an S was not supposed to add,
+say `Size raised: S -> M (reason)` and run the missing steps of the bigger pipeline before
+you finish (spec, tests from scenarios, reviewers). Never lower a size after the fact.
+
 ## 2. Run the pipeline
 
 Agents: the factory agents come with this plugin. Installed as a plugin they are listed as
