@@ -1,0 +1,25 @@
+schema: spec-driven
+
+# Merged into openspec/config.yaml by /factory-init. Only constraints an agent
+# cannot infer from the code: the profile (.claude/factory/profile.md) holds the rest.
+context: |
+  <one paragraph: what the product is, platforms, hard limits>
+  Before writing scenarios, read .claude/factory/profile.md and apply its edge-case checklist.
+
+rules:
+  specs:
+    - Every requirement has at least one GIVEN/WHEN/THEN scenario, and the failure paths from the profile's edge-case checklist that apply.
+    - Scenarios describe what a user or caller observes, not implementation.
+  tasks:
+    - Start with one task "Tests for the scenarios" before any implementation task.
+    - Group tasks by layer (data, logic, UI) so independent layers can run in parallel.
+  proposal:
+    - State the size (S, M or L) and what is out of scope.
+
+operations:
+  apply:
+    guidance:
+      - Tests from the scenarios come first and must fail before the implementation.
+  archive:
+    guidance:
+      - Archive only after the factory gate is green and the reviewers' confirmed findings are fixed.

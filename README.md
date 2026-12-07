@@ -14,6 +14,25 @@ header of [`.github/workflows/dependabot-review.yml`](.github/workflows/dependab
 Each calling repo needs two Dependabot secrets: `CLAUDE_CODE_OAUTH_TOKEN` (or
 `ANTHROPIC_API_KEY`) and `DEPENDABOT_MERGE_TOKEN`.
 
+## spec-check.yml
+
+Fails a PR that changes behaviour files (the caller's `.claude/factory/spec-paths.txt`)
+without an OpenSpec change, unless a commit says `Spec: none <reason>`. Needs no secret.
+Caller snippet in the header of
+[`.github/workflows/spec-check.yml`](.github/workflows/spec-check.yml).
+
+## Claude Code plugin: factory
+
+This repo is also a Claude Code plugin marketplace. The `factory` plugin sizes each change
+(S/M/L) and runs a matching pipeline: OpenSpec spec with edge cases, test writer,
+implementer, specialist reviewers, and a Stop hook that keeps Claude working until the
+project's gate is green. Details: [`plugins/factory/README.md`](plugins/factory/README.md).
+
+```text
+/plugin marketplace add m1-5ha/ci-shared
+/plugin install factory@m1-5ha
+```
+
 ## Releasing
 
 Callers pin a commit SHA with a version comment

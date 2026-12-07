@@ -1,0 +1,100 @@
+name: Spec check
+
+# Reusable workflow for repos set up with the factory plugin (/factory-init):
+# 1. Spec check: fails when files listed in .claude/factory/spec-paths.txt
+#    changed without an OpenSpec change (openspec/changes/ or openspec/specs/),
+#    unless a commit message has a "Spec: none <reason>" line.
+#    The script and the path list are read from the BASE commit, so a PR or a
+#    push cannot loosen its own check. A repo whose base has no
+#    .claude/factory/spec-check.sh yet is skipped with a notice.
+# 2. OpenSpec validate (optional): `openspec validate --all --strict` when
+#    openspec/ exists.
+#
+# Runs on pull_request (base: the PR base) and push (base: the commit before
+# the push). Needs no secret.
+#
+# Caller (one job in the repo's workflow):
+#
+#   spec-check:
+#     if: github.event_name == 'pull_request' || github.event_name == 'push'
+#     permissions:
+#       contents: read
+#     uses: m1-5ha/ci-shared/.github/workflows/spec-check.yml@<sha> # v1.2.0
+#     with:
+#       warn-only: true        # report without failing while the habit forms
+#       openspec-validate: true
+
+on:
+  workflow_call:
+    inputs:
+      warn-only:
+        description: Report missing specs as a warning instead of failing.
+        type: boolean
+        default: false
+      openspec-validate:
+        description: Also run `openspec validate --all --strict` when openspec/ exists.
+        type: boolean
+        default: true
+      openspec-version:
+        description: OpenSpec CLI version for validate.
+        type: string
+        default: 2.3.0
+
+permissions: {}
+
+jobs:
+  spec-check:
+    name: Spec check
+    if: github.event_name == 'pull_request' || github.event_name == 'push'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Spec check
+        env:
+          EVENT: ${{ github.event_name }}
+          PR_BASE: ${{ github.event.pull_request.base.sha }}
+          PR_HEAD: ${{ github.event.pull_request.head.sha }}
+          PUSH_BEFORE: ${{ github.event.before }}
+          PUSH_AFTER: ${{ github.event.after }}
+          WARN: ${{ inputs.warn-only }}
+        run: |
+          if [ "$EVENT" = "pull_request" ]; then base=$PR_BASE head=$PR_HEAD; else base=$PUSH_BEFORE head=$PUSH_AFTER; fi
+          if [ -z "$base" ] || [ "$base" = "0000000000000000000000000000000000000000" ]; then
+            echo "::notice::No base commit (new branch): nothing to compare."
+            exit 0
+          fi
+          script="$RUNNER_TEMP/spec-check.sh"
+          if ! git show "$base:.claude/factory/spec-check.sh" >"$script" 2>/dev/null; then
+            echo "::notice::No .claude/factory/spec-check.sh at the base commit: skipped (run /factory-init)."
+            exit 0
+          fi
+          chmod +x "$script"
+          flag=""
+          [ "$WARN" = "true" ] && flag="--warn"
+          out=$(SPEC_PATHS_REF="$base" "$script" ${flag:+"$flag"} "$base" "$head" 2>&1) && rc=0 || rc=$?
+          if [ -n "$out" ]; then
+            echo "$out"
+            level=error; [ "$rc" = 0 ] && level=warning
+            echo "::$level title=Spec check::$(echo "$out" | head -1)"
+          fi
+          exit "$rc"
+
+      - name: Set up Node
+        if: inputs.openspec-validate && hashFiles('openspec/config.yaml') != ''
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 22
+
+      - name: OpenSpec validate
+        if: inputs.openspec-validate && hashFiles('openspec/config.yaml') != ''
+        env:
+          OPENSPEC_TELEMETRY: "0"
+          OPENSPEC_VERSION: ${{ inputs.openspec-version }}
+        run: npx --yes "@fission-ai/openspec@$OPENSPEC_VERSION" validate --all --strict --no-interactive
