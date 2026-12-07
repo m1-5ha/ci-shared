@@ -46,6 +46,9 @@ write the file to the scratchpad and `cp` it in.
    - Formatting is applied (write mode), not only checked.
    - Target under 2 minutes on a typical change; cap the number of test files.
    - `chmod +x`. Run it once with a real file from the repo and show it passes.
+   - Trust it, so the Stop hook may run it: `${CLAUDE_PLUGIN_ROOT}/scripts/trust-gate.sh .`
+     (stores its sha256 in `~/.claude/factory/trusted-gates`). Any later edit to the gate
+     needs a new trust; the Stop hook says so once per session.
 
 4. **spec-paths.txt.** Start from the template with only the domains that get specs in
    step 6. It widens as specs are added. Copy `scripts/spec-check.sh` next to it and
@@ -56,7 +59,7 @@ write the file to the scratchpad and `cp` it in.
    profile decides the workflows; the factory expects `verify` among them:
    `openspec config set profile custom` and
    `openspec config set workflows '["propose","explore","apply","update","sync","archive","verify"]'`,
-   then `openspec update .`). Merge `templates/openspec-config.yaml` into
+   then `openspec update .`; this is a machine-wide OpenSpec setting, say so). Merge `templates/openspec-config.yaml` into
    `openspec/config.yaml` and fill its `context` from the profile.
 
 6. **Seed specs (only if the user asked, or on `refresh` with no specs yet).** Pick the 2
@@ -69,9 +72,12 @@ write the file to the scratchpad and `cp` it in.
    - Git hook: if the project has a pre-push hook, add a call to
      `.claude/factory/spec-check.sh --warn <base>` (warn first; switch to failing once
      the habit holds). Without hooks, skip and say so.
-   - CI: if the repo has PR workflows on GitHub, show the snippet for the reusable
-     workflow `m1-5ha/ci-shared/.github/workflows/spec-check.yml` (see the plugin README)
-     and add it only if the user agrees.
+   - CI: if the repo has workflows on GitHub, show the snippet for the reusable workflow
+     `m1-5ha/ci-shared/.github/workflows/spec-check.yml` (header of that file; it runs on
+     PRs and pushes, reads the check from the base commit) and add it only if the user
+     agrees. Commit `.claude/factory/` and `openspec/`: CI and other clones need them.
+   - Plugin for every clone: add the marketplace and `factory@m1-5ha` to the project's
+     committed `.claude/settings.json` (`extraKnownMarketplaces`, `enabledPlugins`).
 
 8. **Report.** Files written, gate run time on a sample, commands found, what the user
    should review (profile risk paths, seed specs), and anything you could not determine.

@@ -1,6 +1,6 @@
 ---
 name: factory-spec-reviewer
-description: Read-only reviewer that checks an implemented change against its OpenSpec scenarios and the profile's edge-case checklist, and checks that every scenario has a real test. Used by /ship for M and L changes. Give it the change folder and the diff range.
+description: Read-only reviewer that checks an implemented change against its OpenSpec scenarios and the profile's edge-case checklist, and checks that every scenario has a real test. Used by /ship for M and L changes. Give it the change folder and the change file list.
 tools: Read, Grep, Glob, Bash
 model: sonnet
 ---
@@ -11,7 +11,7 @@ You do not edit files.
 ## Inputs
 
 - The change folder (delta `specs/`, `design.md`, `tasks.md`).
-- The diff range (e.g. `git diff <base>`), and `.claude/factory/profile.md`.
+- The change file list (review only these files; `git diff HEAD -- <files>` shows the change, other dirty files belong to someone else), and `.claude/factory/profile.md`.
 
 ## Checks
 

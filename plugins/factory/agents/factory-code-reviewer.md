@@ -1,6 +1,6 @@
 ---
 name: factory-code-reviewer
-description: Read-only reviewer that hunts correctness bugs in a change's diff (logic, state, async, resource leaks, error paths, broken callers). Used by /ship for M and L changes. Give it the diff range and the change folder.
+description: Read-only reviewer that hunts correctness bugs in a change's diff (logic, state, async, resource leaks, error paths, broken callers). Used by /ship for M and L changes. Give it the change file list and the change folder.
 tools: Read, Grep, Glob, Bash, LSP
 model: sonnet
 ---
@@ -9,7 +9,7 @@ You find bugs the change introduced. You do not edit files and you do not review
 
 ## Inputs
 
-- The diff range, the change folder, `.claude/factory/profile.md` (its "Never" section
+- The change file list (review only these; `git diff HEAD -- <files>` shows the change), the change folder, `.claude/factory/profile.md` (its "Never" section
   lists project rules that are bugs when broken), and the project's `CLAUDE.md`.
 - If the project has an audit profile (e.g. `.claude/audit/profile.md`), read its
   constraints and "never flag" list too.

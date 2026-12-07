@@ -13,7 +13,7 @@ makes them drift. This audit finds the drift; it never edits specs or code.
 
 1. List the domains: `openspec list --specs --json` (or the folders in `openspec/specs/`).
    Limit to the domains given as arguments, if any.
-2. Find what changed since the last audit: read `openspec/.drift-last` (a commit SHA) if it
+2. Find what changed since the last audit: read `.claude/factory/drift-last` (a commit SHA) if it
    exists, and list the commits since then that touched files matching
    `.claude/factory/spec-paths.txt` without touching `openspec/`. Those are the prime
    suspects; pass them to the agents.
@@ -29,7 +29,8 @@ makes them drift. This audit finds the drift; it never edits specs or code.
 5. For each drifted scenario, say which side is probably right (spec or code), based on
    the commit message and the product docs. Do not decide for the user when it is a
    product question.
-6. Write the current HEAD SHA to `openspec/.drift-last`.
+6. Write the current HEAD SHA to `.claude/factory/drift-last` (outside `openspec/`, so it
+   never counts as a spec change).
 
 ## Report
 

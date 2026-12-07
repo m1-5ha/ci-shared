@@ -16,16 +16,18 @@ own checks decide when it is done, and the specs of what the app does stay curre
 | `factory-code-reviewer` | agent | Correctness bugs in the diff and its callers. |
 | `factory-ux-reviewer` | agent | States, flows, copy, accessibility, consistency (when UI files change). |
 | `factory-security-reviewer` | agent | Secrets, auth, input, money, privacy (risk paths, every L). |
-| Stop gate | hook | The turn cannot end while the project's `gate.sh` is red on the files edited this session. |
-| `spec-check.sh` | script | Fails (or warns) when behaviour files change without an OpenSpec change. |
+| Stop gate | hook | The turn cannot end while the project's `gate.sh` is red on the files edited this session (up to 3 stops, then a warning). Runs only gates you trusted. |
+| Prompt reminder | hook | In a factory project, reminds Claude on each prompt that code changes go through `/ship`. |
+| `trust-gate.sh` | script | Records a gate's sha256 in `~/.claude/factory/trusted-gates`. A cloned or edited gate never runs unasked. |
+| `spec-check.sh` | script | Fails (or warns) when behaviour files change without an OpenSpec change (`openspec/changes/` or `openspec/specs/`). |
 
 ## Pipelines
 
 | Size | When | Steps |
 |---|---|---|
 | S | no new behaviour (fix, copy, refactor, deps) | implement, regression test for a fix, gate |
-| M | new or changed behaviour in one area | OpenSpec propose (scenarios + edge cases), test writer, implementer, spec + code reviewers (+ UX, + security by path), fix, full suite, verify, archive |
-| L | crosses areas, data model, money, auth, privacy, release | M, plus explore first, your approval of the proposal, one implementer per disjoint task group in worktrees, all four reviewers, E2E when the profile asks |
+| M | new or changed behaviour in one area, or an S over ~150 lines / 5 files | OpenSpec change via the CLI (scenarios, edge cases, Interfaces), test writer, red check, implementer, spec + code reviewers (+ UX, + security by path), fix, visual check if needed, gate + full suite, verify, archive |
+| L | crosses areas, data model, money, auth, privacy, release | M, plus explore first, your approval of the spec, parallel implementers on disjoint files (same tree), all four reviewers, a re-review of the fixes, E2E when the profile asks |
 
 The profile's sizing table lifts a change to at least M or L when it touches a risk path.
 
@@ -52,6 +54,16 @@ npm install -g @fission-ai/openspec@latest
 Then, in a project: `/factory-init`.
 
 Requires `jq` and `git`. Bash 3.2 (macOS) is enough.
+
+## What is enforced, and what is not
+
+- **Enforced:** the gate on files edited through Claude's edit tools (Stop hook), and the
+  spec check in CI when the caller workflow is not in warn mode.
+- **Model-followed, not enforced:** the `/ship` pipeline itself (sizing, tests first,
+  reviewers). The prompt reminder and the project's CLAUDE.md push it; nothing blocks a
+  change that skipped it, beyond the gate and the spec check.
+- **Not seen by the gate:** files changed through Bash (`sed -i`, formatters, codegen) and
+  edits outside Claude. The project gate's analyze and tests cover most of that.
 
 ## Switches
 

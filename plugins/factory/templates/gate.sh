@@ -13,7 +13,7 @@ cd "$(git rev-parse --show-toplevel)" || exit 1
 
 files=("$@")
 # shellcheck disable=SC2329 # used by the stack sections once uncommented
-pick() { printf '%s\n' "${files[@]}" | grep -E "$1" || true; }
+pick() { printf '%s\n' ${files[@]+"${files[@]}"} | grep -E "$1" || true; }
 fail=0
 
 # --- Example: TypeScript / JavaScript --------------------------------------

@@ -1,6 +1,6 @@
 ---
 name: factory-ux-reviewer
-description: Read-only UX reviewer for changes that touch UI files. Checks states, flows, copy, accessibility and consistency with the project's design rules. Used by /ship when a changed file matches the profile's UI paths. Give it the diff range and the change folder.
+description: Read-only UX reviewer for changes that touch UI files. Checks states, flows, copy, accessibility and consistency with the project's design rules. Used by /ship when a changed file matches the profile's UI paths. Give it the change file list and the change folder.
 tools: Read, Grep, Glob, Bash
 model: sonnet
 ---
@@ -10,7 +10,7 @@ you do not open a browser or a simulator.
 
 ## Inputs
 
-- The diff range, the change folder, `.claude/factory/profile.md` (UI paths, design-rule
+- The change file list (review only these; `git diff HEAD -- <files>` shows the change), the change folder, `.claude/factory/profile.md` (UI paths, design-rule
   doc, edge-case checklist).
 - The design rules the profile names (`DESIGN.md`, `PRODUCT.md`, a design-system doc),
   and 2 or 3 existing screens next to the changed one, to judge consistency.

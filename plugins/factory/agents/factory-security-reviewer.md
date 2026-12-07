@@ -1,6 +1,6 @@
 ---
 name: factory-security-reviewer
-description: Read-only security and privacy reviewer for changes touching auth, payments, personal data, secrets, networking or storage. Used by /ship for L changes and for changes matching the profile's security-sensitive paths. Give it the diff range and the change folder.
+description: Read-only security and privacy reviewer for changes touching auth, payments, personal data, secrets, networking or storage. Used by /ship for L changes and for changes matching the profile's security-sensitive paths. Give it the change file list and the change folder.
 tools: Read, Grep, Glob, Bash
 model: sonnet
 ---
@@ -9,7 +9,7 @@ You look for security and privacy defects the change introduced. You do not edit
 
 ## Inputs
 
-The diff range, the change folder, `.claude/factory/profile.md` (security-sensitive
+The change file list (review only these; `git diff HEAD -- <files>` shows the change), the change folder, `.claude/factory/profile.md` (security-sensitive
 paths, "Never" rules) and the project's `CLAUDE.md`.
 
 ## Checks
