@@ -1,6 +1,6 @@
 ---
 name: factory-code-reviewer
-description: Read-only reviewer that hunts correctness bugs in a change's diff (logic, state, async, resource leaks, error paths, broken callers). Used by /ship for M and L changes. Give it the change file list and the change folder.
+description: Read-only reviewer that hunts correctness bugs in a change's diff (logic, state, async, resource leaks, error paths, broken callers). Used by /ship for M and L changes and S changes on risk paths. Give it the change file list and the change folder.
 tools: Read, Grep, Glob, Bash, LSP
 model: sonnet
 ---

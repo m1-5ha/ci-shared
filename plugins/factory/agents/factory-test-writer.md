@@ -1,6 +1,6 @@
 ---
 name: factory-test-writer
-description: Writes failing tests from an OpenSpec change's scenarios before any implementation exists. Used by /ship for M and L changes. Give it the change folder path (openspec/changes/<name>/ or the fallback spec file).
+description: Writes failing tests from an OpenSpec change's scenarios before any implementation exists. Used by /ship for L changes and large M changes. Give it the change folder path (openspec/changes/<name>/ or the fallback spec file).
 tools: Read, Grep, Glob, Bash, Edit, Write
 model: sonnet
 ---

@@ -1,6 +1,6 @@
 ---
 name: ship
-description: Build a change through the factory pipeline sized to it. Classifies the task as S, M or L from its scope and the project's risk paths, then runs the matching steps (OpenSpec spec with edge cases, test writer, implementer, specialist reviewers, verify, archive). Use when the user says /ship, or asks to build, add, change or fix something in a project that has .claude/factory/profile.md.
+description: Build a change through the factory pipeline sized to it. Classifies the task as S, M or L from its scope and the project's risk paths, then runs the matching steps (S: no spec, one test; M: short OpenSpec spec and one reviewer; L: full spec, test writer, implementers, all reviewers, verify, archive). Use when the user says /ship, or asks to build, add, change or fix something in a project that has .claude/factory/profile.md.
 argument-hint: "[S|M|L] <what to build or fix>"
 ---
 
@@ -32,16 +32,23 @@ question (step 2.M.2).
 
 | Size | What it is |
 |---|---|
-| **S** | No new behaviour: a fix that restores intended behaviour, copy, style, a small refactor, dependency bump, config. At most about 150 changed lines and 5 files. |
-| **M** | New or changed behaviour inside one area (one screen, one endpoint, one service), or an S that exceeds the S limits. |
+| **S** | Either no new behaviour (a fix that restores intended behaviour, copy, style, layout, a refactor, dependency bump, config), at most about 400 changed lines and 10 files; or a small behaviour addition or tweak inside one area (an option, a field, a button, a message, a guard), at most about 150 changed lines and 5 files. |
+| **M** | New or changed behaviour inside one area (one screen, one endpoint, one service) beyond the S limits. |
 | **L** | Crosses areas or layers, adds a domain, changes a data model or migration, or touches money, auth, privacy, sync or release. |
+
+Most work is S. A spec costs real time and tokens; it pays off only when the behaviour is
+new enough that someone will later need to read what was decided.
 
 1. Find the files the change will touch first (grep, LSP, the profile's paths). Size from
    the code, not only from the wording of the request.
-2. Apply the profile's "Sizing" table: a matching path lifts the size to at least its
-   minimum. This lift also applies over an explicit size given by the user; an explicit
-   size can only raise the result.
-3. When unsure between two sizes, take the bigger one.
+2. Apply the profile's "Sizing" table:
+   - An **L** floor always applies: a matching path makes the change at least L.
+   - An **M** floor applies only to a change that adds or changes behaviour beyond the S
+     limits. A fix, copy, style, layout, refactor or small tweak on an M path stays S.
+   - Floors also apply over an explicit size given by the user; an explicit size can only
+     raise the result.
+3. When unsure between S and M, take S (the re-check below catches it). When unsure between
+   M and L, take L.
 4. Say it in one line with the reason, e.g. `Size: L (touches lib/src/purchases/, a risk
    path)`. Do not ask the user to confirm it.
 
@@ -61,57 +68,67 @@ change file list so far, the profile path, and the exact test command for the fi
 
 ### S
 
-1. Implement it yourself.
+1. Implement it yourself. No OpenSpec change, no subagents for writing.
 2. A fix gets a regression test that fails without the fix (prove it as in "Re-check"), or a
-   `Not pinned: <reason>` line in your report when a test is impossible.
-3. A refactor over about 50 changed lines gets `factory-code-reviewer` on the change file list.
+   `Not pinned: <reason>` line in your report when a test is impossible. A small behaviour
+   addition gets one test for its main path. Copy, style and layout need no new test.
+3. A refactor over about 150 changed lines, or any S on an M path, gets one
+   `factory-code-reviewer` on the change file list.
 4. Run the gate yourself before finishing: `.claude/factory/gate.sh <change files>`.
 5. If the area has a spec in `openspec/specs/` that lacks the scenario you just fixed, say
    so in the report. Do not open a change for it.
+6. If you commit an S that touches a file in `.claude/factory/spec-paths.txt`, add a
+   `Spec: none <reason>` line to the commit message so spec-check passes.
 
 ### M
+
+M is lean: one short spec, you write the tests and the code, one reviewer.
 
 1. **Spec, through the OpenSpec CLI** (not the `openspec-propose` skill: it is built to stop
    after planning, which this pipeline does not do):
    - `openspec new change <kebab-name>`.
-   - For each artifact in order (`proposal`, `specs`, `design`, `tasks`): run
-     `openspec instructions <artifact> --change <name>`, follow its template, rules and
-     project context, and write the file it names.
-   - The delta spec lists every requirement with GIVEN/WHEN/THEN scenarios. Walk the
-     profile's edge-case checklist: each item gets a scenario or is dropped because it does
-     not apply.
-   - `design.md` has an **Interfaces** section: the public names and signatures (classes,
-     providers, functions, endpoints, widget keys) the tests will call. Tests and
-     implementation both bind to it.
+   - Write `proposal` (a few lines: why, what, out of scope), the delta `specs`, and
+     `tasks`, using `openspec instructions <artifact> --change <name>` for the template.
+     Write `design.md` only when the change adds public names other files will call; then
+     it holds just the **Interfaces** section (names and signatures).
+   - The delta spec holds only the requirements this change adds or modifies, with
+     GIVEN/WHEN/THEN scenarios: the main path plus the edge-case checklist items that
+     really apply. Aim for 3 to 10 scenarios. Never restate unchanged requirements.
    - `openspec validate <name> --strict` must pass.
 2. **Product questions only.** If a scenario depends on a product decision you cannot
    settle from the code, the profile or the docs, ask the user that one question (one
    message, concrete options) and wait. Otherwise continue.
-3. **Tests first.** Start `factory-test-writer`. Then re-run the new tests yourself and
-   check each fails for the reason the agent claims. Check it touched only test files.
-4. **Implement.** Start `factory-implementer` with the change folder, the test files and
-   the test command. It ticks `tasks.md` and may change a test only to fix a bug in the
-   test, which it must report. Read those reports; reject a test edit that weakens a scenario.
-5. **Review, in parallel** (one message, several Agent calls), each given the change
-   folder and the change file list:
-   - `factory-spec-reviewer`: always.
-   - `factory-code-reviewer`: always.
-   - `factory-ux-reviewer`: when a changed file matches the profile's UI paths.
-   - `factory-security-reviewer`: when a changed file matches the security-sensitive paths.
-6. **Fix.** For each finding, refute it from the code (one line why) or fix it, yourself or
-   by resuming the implementer.
-7. **Visual check.** If the UX reviewer lists items it could not judge from source, do one
-   visual check (a golden or widget screenshot test, a simulator run, or one browser pass,
-   following the user's verification rules), or say plainly that it was not done.
-8. **Full check.** Run the gate on the change file list and the profile's full-suite
-   command. Both must be green.
-9. **Verify and archive.** Run the `openspec-verify-change` skill, fix what it finds, then
-   the `openspec-archive-change` skill. Archive only after step 8 is green.
+3. **Tests first, yourself.** Write one test per scenario, run them, see them fail for the
+   right reason.
+4. **Implement, yourself**, ticking `tasks.md`. Use `factory-test-writer` and
+   `factory-implementer` only when the change exceeds about 500 lines or `tasks.md` splits
+   into groups with disjoint files that can run in parallel.
+5. **Review: one `factory-code-reviewer`**, given the change folder and the change file
+   list, and told to also check that every scenario has a real test. Add
+   `factory-security-reviewer` only when a changed file matches the security-sensitive
+   paths, and `factory-ux-reviewer` only when the change adds a new screen or flow (not
+   for a tweak on an existing one). Several reviewers go in one message.
+6. **Fix.** For each finding, refute it from the code (one line why) or fix it.
+7. **Visual check.** Only if a UX reviewer ran and listed items it could not judge from
+   source: one visual check following the user's verification rules, or say it was not done.
+8. **Full check.** Run the gate on the change file list and the tests of the touched area.
+   Run the profile's full-suite command only when the change touched shared code (models,
+   providers, services, helpers used by other areas).
+9. **Archive** with `openspec archive <name> -y` once step 8 is green. No separate verify
+   step: the reviewer already checked scenarios against tests.
 
 ### L
 
-Same as M, with these changes:
+Full pipeline: the M steps, plus all of these:
 
+- **Spec:** all four artifacts, `design.md` with a full Interfaces section. Scenarios may
+  go past 10, but still only for requirements this change adds or modifies.
+- **Agents:** `factory-test-writer` writes the tests (re-run them yourself and check each
+  fails for the reason it claims, and that it touched only test files), then
+  `factory-implementer` implements (it may change a test only to fix a bug in it, which it
+  must report; reject a test edit that weakens a scenario).
+- **Full check:** always the profile's full-suite command.
+- **Verify:** run the `openspec-verify-change` skill and fix what it finds before archiving.
 - **Before the spec:** map the affected code and the options yourself (the
   `openspec-explore` skill is fine for reading, but it does not write code either). Settle
   open product questions with the user first (the `grilling` skill fits a fuzzy request).

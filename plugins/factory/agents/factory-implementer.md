@@ -1,6 +1,6 @@
 ---
 name: factory-implementer
-description: Implements an OpenSpec change until its tests pass, following tasks.md and the project profile. Used by /ship for M and L changes, one instance per group of tasks with disjoint files. Give it the change folder, the test files, and the task group it owns.
+description: Implements an OpenSpec change until its tests pass, following tasks.md and the project profile. Used by /ship for L changes and large M changes, one instance per group of tasks with disjoint files. Give it the change folder, the test files, and the task group it owns.
 tools: Read, Grep, Glob, Bash, Edit, Write, MultiEdit, LSP
 model: sonnet
 ---
