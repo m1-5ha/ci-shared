@@ -11,12 +11,13 @@
 | Format | `<cmd>` | every change (the gate runs it) |
 | Lint / types | `<cmd>` | every change (the gate runs it) |
 | Unit tests | `<cmd> <files>` | every change (the gate runs the related ones) |
-| Full suite | `<cmd>` | M and L, before archive |
+| Full suite | `<cmd>` | L, and M touching shared code, before archive |
 | E2E / smoke | `<cmd>` | L, or when a path in "Risk" says so |
 
 ## Sizing: paths that raise the size
 
-Anything matching here is at least the size given, whatever the line count.
+An L floor makes any change here at least L. An M floor lifts only changes that add or
+change behaviour beyond /ship's S limits: fixes, copy, style and small tweaks stay S.
 
 | Paths | Min size | Why |
 |---|---|---|

@@ -25,11 +25,11 @@ own checks decide when it is done, and the specs of what the app does stay curre
 
 | Size | When | Steps |
 |---|---|---|
-| S | no new behaviour (fix, copy, refactor, deps) | implement, regression test for a fix, gate |
-| M | new or changed behaviour in one area, or an S over ~150 lines / 5 files | OpenSpec change via the CLI (scenarios, edge cases, Interfaces), test writer, red check, implementer, spec + code reviewers (+ UX, + security by path), fix, visual check if needed, gate + full suite, verify, archive |
-| L | crosses areas, data model, money, auth, privacy, release | M, plus explore first, your approval of the spec, parallel implementers on disjoint files (same tree), all four reviewers, a re-review of the fixes, E2E when the profile asks |
+| S | no new behaviour (fix, copy, style, refactor, deps) up to ~400 lines / 10 files, or a small behaviour tweak in one area up to ~150 lines / 5 files | implement, one test (regression test for a fix), code reviewer only on an M path or a big refactor, gate |
+| M | new or changed behaviour in one area beyond S | short OpenSpec change (proposal, delta spec with 3 to 10 scenarios, tasks; design only for new interfaces), lead writes tests then code, one code reviewer (+ security by path, + UX for a new screen), gate + area tests, CLI archive |
+| L | crosses areas, data model, money, auth, privacy, release | full spec, explore first, your approval, test writer, parallel implementers, all four reviewers, re-review, full suite, E2E when the profile asks, verify, archive |
 
-The profile's sizing table lifts a change to at least M or L when it touches a risk path.
+The profile's sizing table: an L path always lifts to L. An M path lifts only behaviour changes beyond S; fixes, copy and tweaks there stay S.
 
 ## Per project
 
