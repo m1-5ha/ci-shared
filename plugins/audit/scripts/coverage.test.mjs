@@ -1,12 +1,12 @@
 /** Run: node --test "${CLAUDE_PLUGIN_ROOT}/scripts/coverage.test.mjs" */
 import { strict as assert } from 'node:assert'
-import { execFileSync } from 'node:child_process'
+import { execFileSync, spawnSync } from 'node:child_process'
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { after, describe, it } from 'node:test'
 import { fileURLToPath } from 'node:url'
-import { globToRegExp, isTest, linesRead, makePlan, sourceFiles, summary, translationCopies } from './coverage.mjs'
+import { countLines, deadPaths, globToRegExp, isTest, linesRead, makePlan, sourceFiles, summary, translationCopies } from './coverage.mjs'
 
 const temps = []
 after(() => temps.forEach(d => rmSync(d, { recursive: true, force: true })))
@@ -87,12 +87,12 @@ describe('record', () => {
     ].join('\n'))
     const out = cli(dir, 'record', `--plan=${plan}`, `--transcripts=${logs}`, '--source=t')
     assert.equal(out.recordedFiles, 1)
-    assert.deepEqual(out.notReadInFull.map(x => [x.path, x.readPercent]), [['lib/b.dart', 50], ['lib/new_topic/c.dart', 0]])
+    assert.deepEqual(out.notReadInFull.map(x => [x.path, x.readPercent]), [['lib/b.dart', 51], ['lib/new_topic/c.dart', 0]])
     assert.match(out.scope, /^sweep-/)
     const state = JSON.parse(readFileSync(join(dir, '.claude/audit/coverage.json'), 'utf8'))
     assert.deepEqual(Object.keys(state.files), ['lib/a.dart'])
     writeFileSync(join(dir, 'lib/a.dart'), 'changed\n')
-    assert.equal(summary(sourceFiles(dir), state).changedLines, 2)
+    assert.equal(summary(sourceFiles(dir), state).changedLines, 1)
   })
 
   it('does not count a range twice', () => {
@@ -128,5 +128,37 @@ describe('any stack', () => {
     put('src/bundle.js', 'x'.repeat(5000)); put('scripts/deploy.sh', 'echo hi\n')
     assert.deepEqual(sourceFiles(dir, { skipped }).map(f => f.path), ['api/b.ts', 'scripts/deploy.sh', 'src/a.ts'])
     assert.deepEqual(Object.keys(skipped).sort(), ['generated', 'minified or data'])
+  })
+})
+
+describe('scope', () => {
+  const repo = () => {
+    const dir = temp()
+    execFileSync('git', ['init', '-q'], { cwd: dir })
+    mkdirSync(join(dir, 'src')); mkdirSync(join(dir, '.claude/audit'), { recursive: true })
+    writeFileSync(join(dir, 'src/a.ts'), 'export const a = 1\n')
+    return dir
+  }
+
+  it('plans nothing for an empty --paths, never the whole repo', () => {
+    const dir = repo()
+    const tool = fileURLToPath(new URL('./coverage.mjs', import.meta.url))
+    const run = (...args) => spawnSync('node', [tool, 'plan', '--all', `--out=${join(dir, 'plan.json')}`, ...args], { cwd: dir, encoding: 'utf8', env: { ...process.env, CLAUDE_PROJECT_DIR: dir } })
+    assert.equal(run('--paths=').status, 1)
+    assert.equal(run('--paths=src/a.ts').status, 0)
+  })
+
+  it('names scanner paths that match no file', () => {
+    const dir = repo()
+    writeFileSync(join(dir, '.claude/audit/profile.md'), '---\nstack: x\n---\n\n## scanner: A — a\npaths: src/**, old/**\n')
+    assert.deepEqual(deadPaths(dir), [{ scanner: 'A', path: 'old/**' }])
+  })
+})
+
+describe('countLines', () => {
+  it('counts what Read numbers', () => {
+    assert.equal(countLines('a\nb\n'), 2)
+    assert.equal(countLines('a\nb'), 2)
+    assert.equal(countLines(''), 0)
   })
 })

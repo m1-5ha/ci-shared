@@ -12,7 +12,8 @@
  *   plan    --out=PLAN.json [--readers=8] [--lines=9000] [--paths=a,b] [--all]
  *   record  --plan=PLAN.json --source=NAME [--transcripts=DIR]
  *   status  [--json]
- *   gaps    [--limit=40]    code no scanner of the profile covers, code outside the roots
+ *   gaps    [--limit=40]    code no scanner of the profile covers, code outside the roots,
+ *                           scanner paths that match no file
  *
  * State: <repo>/.claude/audit/coverage.json (path -> blob, at, source).
  * Zero dependencies, Node >= 18.
@@ -31,7 +32,7 @@ const TEST_DIR = /(^|\/)(test|tests|spec|specs|__tests__|__mocks__|e2e|cypress|i
 /** Tests that sit next to the code: x.test.ts, x_test.go, test_x.py, XTest.php, x_spec.rb. */
 const TEST_FILE = /(\.(test|spec|e2e|cy|stories)\.[a-z]+|_(test|spec)\.[a-z]+|(^|\/)test_[^/]*\.py|(^|\/)conftest\.py|[a-z0-9]Tests?\.(php|java|kt|kts|cs|swift|scala))$/
 export const isTest = path => TEST_DIR.test(path) || TEST_FILE.test(path)
-const GENERATED = ['*.g.dart', '*.freezed.dart', '*.gr.dart', '*.mocks.dart', '*.pb.*', '*.generated.*', '*.min.js', '*.d.ts', 'app_localizations*.dart']
+export const GENERATED = ['*.g.dart', '*.freezed.dart', '*.gr.dart', '*.mocks.dart', '*.pb.*', '*.generated.*', '*.min.js', '*.d.ts', 'app_localizations*.dart']
 const BUILD = /(^|\/)(build|dist|out|target|vendor|third_party|node_modules|Pods|DerivedData|\.[^/]+)\//
 /** A file counts as read when this share of its lines was displayed. */
 const READ_SHARE = 0.95
@@ -66,6 +67,9 @@ export function translationCopies(paths) {
   const isCopy = ([dir, code]) => code !== 'en' && siblings.get(dir).has('en') && siblings.get(dir).size >= 3
   return new Set(paths.filter(p => codes(p).some(isCopy)))
 }
+
+/** Lines as the Read tool numbers them: a final newline does not start one. */
+export const countLines = text => (text ? text.split('\n').length - (text.endsWith('\n') ? 1 : 0) : 0)
 
 /** Why a file is not worth a reader, from its text: generated or minified. */
 function unreadable(text) {
@@ -106,7 +110,7 @@ export function sourceFiles(root, { paths = [], skipped = {} } = {}) {
   const kept = []
   for (const path of files) {
     const text = readFileSync(join(root, path), 'utf8')
-    const lines = text.split('\n').length
+    const lines = countLines(text)
     const reason = copies.has(path) ? 'translation copies' : unreadable(text)
     if (reason) skipped[reason] = (skipped[reason] || 0) + lines
     else kept.push({ path, lines })
@@ -129,7 +133,7 @@ export function outsideRoots(root) {
     if (!CODE.test(f) || isTest(f) || BUILD.test(f) || skip.some(r => r.test(f)) || roots.some(r => f === r || f.startsWith(r + '/'))) continue
     if (!existsSync(join(root, f))) continue
     const dir = f.includes('/') ? f.split('/').slice(0, 2).join('/') : f
-    dirs.set(dir, (dirs.get(dir) || 0) + readFileSync(join(root, f), 'utf8').split('\n').length)
+    dirs.set(dir, (dirs.get(dir) || 0) + countLines(readFileSync(join(root, f), 'utf8')))
   }
   return [...dirs].map(([path, lines]) => ({ path, lines })).sort((a, b) => b.lines - a.lines)
 }
@@ -141,6 +145,16 @@ export function withoutScanner(root, files) {
   const globs = parseProfile(readFileSync(file, 'utf8')).scanners
     .flatMap(s => s.paths).map(p => globToRegExp(p.replace(/\s*\(.*\)\s*$/, '')))
   return files.filter(f => !globs.some(g => g.test(f.path)))
+}
+
+/** `paths:` globs of the audit profile that match no file any more: moved or misspelt. */
+export function deadPaths(root) {
+  const file = join(root, '.claude', 'audit', 'profile.md')
+  if (!existsSync(file)) return []
+  const names = (git(root, 'ls-files') + git(root, 'ls-files', '--others', '--exclude-standard')).split('\n').filter(Boolean)
+  return parseProfile(readFileSync(file, 'utf8')).scanners.flatMap(s => s.paths
+    .filter(p => { const re = globToRegExp(p.replace(/\s*\(.*\)\s*$/, '')); return !names.some(n => re.test(n)) })
+    .map(path => ({ scanner: s.key, path })))
 }
 
 const stateFile = root => join(root, '.claude', 'audit', 'coverage.json')
@@ -175,7 +189,7 @@ export function makePlan(files, coverage, { readers = 8, lines = 9000, all = fal
   }
   pick.sort((a, b) => a.path.localeCompare(b.path))
   // Equal shares of the total, cut at the file whose middle crosses a share.
-  const total = pick.reduce((n, f) => n + f.lines, 0)
+  const total = pick.reduce((n, f) => n + f.lines, 0) || 1
   const count = Math.min(readers, Math.max(1, Math.ceil(total / lines)))
   const byShare = new Map()
   let before = 0
@@ -259,6 +273,8 @@ function main(argv) {
 
   if (command === 'plan') {
     const paths = typeof flags.paths === 'string' ? flags.paths.split(',').filter(Boolean) : []
+    // An empty list is an empty scope, never the whole repo.
+    if (flags.paths !== undefined && !paths.length) { console.error('plan: --paths is empty, nothing to plan'); return 1 }
     const skipped = {}
     const files = sourceFiles(root, { paths, skipped })
     if (!files.length) { console.error('No source files in scope'); return 1 }
@@ -287,7 +303,7 @@ function main(argv) {
     const short = []
     let lines = 0
     for (const f of planned) {
-      const share = Math.min(1, seen.get(f.path).size / f.lines)
+      const share = f.lines ? Math.min(1, seen.get(f.path).size / f.lines) : 1
       if (share < READ_SHARE) { short.push({ path: f.path, readPercent: Math.round(100 * share) }); continue }
       // The blob the reader saw, not the one on disk now.
       coverage.files[f.path] = { blob: f.blob, at: plan.createdAt, source: flags.source || 'unknown' }
@@ -324,6 +340,7 @@ function main(argv) {
       withoutScanner: { files: missed.length, lines: sum(missed), ofLines: sum(files) },
       largest: [...missed].sort((a, b) => b.lines - a.lines).slice(0, Number(flags.limit) || 40).map(f => `${f.path} (${f.lines})`),
       outsideRoots: outsideRoots(root).slice(0, 12),
+      deadPaths: deadPaths(root),
     })
     return 0
   }
@@ -332,6 +349,6 @@ function main(argv) {
   return 2
 }
 
-if (process.argv[1] && resolve(process.argv[1]) === resolve(fileURLToPath(import.meta.url))) {
+if (process.argv[1] && realpathSync(process.argv[1]) === realpathSync(fileURLToPath(import.meta.url))) {
   process.exit(main(process.argv.slice(2)))
 }

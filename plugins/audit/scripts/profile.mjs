@@ -34,7 +34,8 @@
  * Zero dependencies, Node >= 18.
  */
 
-import { existsSync, readFileSync, readdirSync, statSync } from 'node:fs'
+import { existsSync, readFileSync, readdirSync, realpathSync, statSync } from 'node:fs'
+import { fileURLToPath } from 'node:url'
 import { join, resolve, dirname, relative } from 'node:path'
 
 // ---------------------------------------------------------------------------
@@ -377,6 +378,12 @@ export function parseProfile(text, path = PROFILE_REL) {
   }
 }
 
+/** Placeholder text of `scaffold` that nobody replaced. */
+const PLACEHOLDER = /<(what this subsystem|Encode real past bugs|a real user action|runtime floor|what makes a bug|Prose injected|Behaviour that reads|thing>)/g
+export function unfilled(text) {
+  return [...new Set([...text.matchAll(PLACEHOLDER)].map(m => m[1].replace('>', '')))]
+}
+
 export function loadProfile() {
   if (!existsSync(PROFILE_PATH)) return null
   return parseProfile(readFileSync(PROFILE_PATH, 'utf8'), PROFILE_REL)
@@ -398,6 +405,8 @@ export function toArgsPayload(profile) {
     constraints: profile.constraints,
     neverFlag: profile.neverFlag,
     severityNote: profile.severityNote,
+    sourceRoots: profile.sourceRoots,
+    generatedGlobs: profile.generatedGlobs,
     verify: profile.verify,
     scanners: profile.scanners.map(s => ({
       key: s.key, label: s.label, paths: s.paths,
@@ -513,6 +522,8 @@ function main(argv) {
   }
 
   if (cmd === 'validate') {
+    const left = unfilled(readFileSync(PROFILE_PATH, 'utf8'))
+    if (left.length) profile.errors.push(`scaffold placeholders not filled in: ${left.map(s => `<${s}…>`).join(', ')}`)
     if (profile.errors.length) {
       process.stderr.write(`Profile ${PROFILE_REL} has ${profile.errors.length} problem(s):\n`)
       for (const e of profile.errors) process.stderr.write(`  - ${e}\n`)
@@ -535,10 +546,11 @@ function main(argv) {
     const key = flags.scanner
     if (!key) { process.stderr.write('section requires --scanner=KEY\n'); return 2 }
     const text = readFileSync(PROFILE_PATH, 'utf8')
-    const re = new RegExp(`^##\\s*scanner\\s*:\\s*${key}\\b[\\s\\S]*?(?=^##\\s*scanner\\s*:|\\Z)`, 'im')
-    const m = text.match(re)
-    if (!m) { process.stderr.write(`no scanner section \`${key}\`\n`); return 1 }
-    process.stdout.write(m[0].trim() + '\n')
+    // Keys may hold regex characters (`2.A`), and JS has no \Z: split instead.
+    const block = text.split(/^(?=##\s*scanner\s*:)/im)
+      .find(b => b.match(/^##\s*scanner\s*:\s*([A-Za-z0-9_.-]+)/i)?.[1].toLowerCase() === String(key).toLowerCase())
+    if (!block) { process.stderr.write(`no scanner section \`${key}\`\n`); return 1 }
+    process.stdout.write(block.trim() + '\n')
     return 0
   }
 
@@ -546,6 +558,6 @@ function main(argv) {
   return 2
 }
 
-if (import.meta.url === `file://${process.argv[1]}`) {
+if (process.argv[1] && realpathSync(process.argv[1]) === realpathSync(fileURLToPath(import.meta.url))) {
   process.exit(main(process.argv.slice(2)))
 }

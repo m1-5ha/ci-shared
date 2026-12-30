@@ -5,6 +5,11 @@
 
 import { test, describe } from 'node:test'
 import assert from 'node:assert/strict'
+import { execFileSync, spawnSync } from 'node:child_process'
+import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { fileURLToPath } from 'node:url'
 import { parseProfile, toArgsPayload } from './profile.mjs'
 
 const MINIMAL = `---
@@ -162,5 +167,50 @@ describe('args payload', () => {
       [{ key: 'A', paths: ['internal/api/**'] }]
     )
     assert.ok(payload.path)
+  })
+})
+
+describe('command line', () => {
+  const tool = fileURLToPath(new URL('./profile.mjs', import.meta.url))
+  const repoWith = text => {
+    const dir = mkdtempSync(join(tmpdir(), 'profile-'))
+    execFileSync('git', ['init', '-q'], { cwd: dir })
+    mkdirSync(join(dir, 'src/api'), { recursive: true }); mkdirSync(join(dir, '.claude/audit'), { recursive: true })
+    writeFileSync(join(dir, 'src/api/a.ts'), 'export {}\n'); writeFileSync(join(dir, 'package.json'), '{}')
+    if (text) writeFileSync(join(dir, '.claude/audit/profile.md'), text)
+    return dir
+  }
+  const run = (dir, ...args) => spawnSync('node', [tool, ...args], { encoding: 'utf8', cwd: dir, env: { ...process.env, CLAUDE_PROJECT_DIR: dir } })
+
+  test('validate refuses the scaffold nobody filled in', () => {
+    const dir = repoWith()
+    writeFileSync(join(dir, '.claude/audit/profile.md'), run(dir, 'scaffold').stdout)
+    const out = run(dir, 'validate')
+    assert.equal(out.status, 1)
+    assert.match(out.stderr, /placeholders not filled in/)
+    rmSync(dir, { recursive: true, force: true })
+  })
+
+  test('validate accepts a filled profile and section prints its last scanner', () => {
+    const dir = repoWith(MINIMAL)
+    assert.equal(run(dir, 'validate').status, 0)
+    const out = run(dir, 'section', '--scanner=A')
+    assert.equal(out.status, 0)
+    assert.match(out.stdout, /Primary: internal\/api\//)
+    rmSync(dir, { recursive: true, force: true })
+  })
+
+  test('runs through a link and from a folder with a space', () => {
+    const dir = repoWith(MINIMAL)
+    symlinkSync(fileURLToPath(new URL('.', import.meta.url)), join(dir, 'my tools'))
+    const out = spawnSync('node', [join(dir, 'my tools', 'profile.mjs'), 'validate'], { encoding: 'utf8', cwd: dir, env: { ...process.env, CLAUDE_PROJECT_DIR: dir } })
+    assert.match(out.stdout, /^OK/)
+    rmSync(dir, { recursive: true, force: true })
+  })
+
+  test('the payload carries the generated globs and the source roots', () => {
+    const p = toArgsPayload(parseProfile(MINIMAL.replace('stack: Go', 'stack: Go\ngenerated_globs: *.pb.go, gen/**')))
+    assert.deepEqual(p.generatedGlobs, ['*.pb.go', 'gen/**'])
+    assert.deepEqual(p.sourceRoots, ['cmd', 'internal'])
   })
 })

@@ -226,27 +226,39 @@ function baseName(p) {
   return parts[parts.length - 1]
 }
 
-function pathKey(p) {
-  return String(p || '').split('/').filter(Boolean).slice(-2).join('/')
+// Agents quote paths repo-relative, sometimes absolute: an absolute path matches
+// the relative one it ends with. Two segments are not enough: a monorepo has many
+// `src/index.ts`.
+function sameFile(a, b) {
+  const x = String(a || '').replace(/^\.\//, '')
+  const y = String(b || '').replace(/^\.\//, '')
+  return x === y || (x.startsWith('/') && x.endsWith('/' + y)) || (y.startsWith('/') && y.endsWith('/' + x))
 }
 
-// Same bug if same file and (same symbol and category) or (lines within 8).
+// `Sync.push`, `push()` and `push` are one symbol, as in the ledger.
+const bareSymbol = s => String(s || '').trim().replace(/\(.*\)$/, '').split('.').pop().toLowerCase()
+
+// Same bug if two DIFFERENT agents report it in the same file with the same
+// symbol and category, or within 8 lines with the same symbol or category. One
+// agent's own findings are distinct by construction. A wrong merge loses a bug
+// for good, a missed one costs one more validator: when in doubt, keep both.
 // Keep the highest-confidence copy; remember every agent that reported it.
 function dedupe(findings) {
   const kept = []
   for (const f of findings) {
-    const k = pathKey(f.file)
-    const twin = kept.find(g =>
-      pathKey(g.file) === k && (
-        Math.abs((g.line || 0) - (f.line || 0)) <= 8 ||
-        (f.symbol && g.symbol === f.symbol && g.category === f.category)
-      ))
+    const twin = kept.find(g => {
+      if (g.reportedBy.includes(f._agent) || !sameFile(g.file, f.file)) return false
+      const symbol = Boolean(bareSymbol(f.symbol)) && bareSymbol(g.symbol) === bareSymbol(f.symbol)
+      const category = g.category === f.category
+      return (symbol && category) || (Math.abs((g.line || 0) - (f.line || 0)) <= 8 && (symbol || category))
+    })
     if (!twin) { kept.push({ ...f, reportedBy: [f._agent] }); continue }
-    twin.reportedBy.push(f._agent)
-    if ((f.confidence || 0) > (twin.confidence || 0)) {
-      const reportedBy = twin.reportedBy
-      Object.assign(twin, f, { reportedBy })
-    }
+    const wins = (f.confidence || 0) > (twin.confidence || 0)
+    const loser = wins ? twin : f
+    const alsoReportedAs = [...(twin.alsoReportedAs || []), loser.title + ' (' + loser.category + ', line ' + loser.line + ')']
+    const reportedBy = [...twin.reportedBy, f._agent]
+    log('  merged: "' + loser.title + '" into "' + (wins ? f : twin).title + '"')
+    Object.assign(twin, wins ? f : {}, { reportedBy, alsoReportedAs })
   }
   return kept
 }
@@ -257,6 +269,11 @@ const SEV_RANK = { CRITICAL: 0, HIGH: 1, MEDIUM: 2, LOW: 3 }
 // Orchestration
 // ---------------------------------------------------------------------------
 
+// An empty list is an empty scope (a diff with no changed file), never a full scan.
+if (args && Array.isArray(args.scanners) && !args.scanners.length) {
+  throw new Error('args.scanners is empty: nothing is in scope. Omit it for a full scan.')
+}
+
 const requested = (args && Array.isArray(args.scanners) && args.scanners.length)
   ? PROFILE_SCANNERS.filter(s => args.scanners.includes(s.key))
   : PROFILE_SCANNERS
@@ -266,6 +283,12 @@ if (args && Array.isArray(args.scanners) && args.scanners.length && !requested.l
   log('WARNING: none of the requested scanner keys [' + args.scanners.join(', ') +
       '] exist in the profile (which defines: ' + PROFILE_SCANNERS.map(s => s.key).join(', ') +
       '). Falling back to a FULL scan rather than scanning nothing.')
+}
+
+const unknownScanners = (args && Array.isArray(args.scanners) ? args.scanners : [])
+  .filter(k => !PROFILE_SCANNERS.some(s => s.key === k))
+if (unknownScanners.length && requested.length) {
+  log('WARNING: scanner keys not in the profile, skipped: ' + unknownScanners.join(', '))
 }
 
 const scopeNote = (args && args.scopeNote) ? ('\n\n## SCOPE OVERRIDE\n' + args.scopeNote) : ''
@@ -331,6 +354,8 @@ const profileGaps = valid.flatMap(r => (r.profile_gaps || []).map(g => ({ agent:
 const leads = valid.flatMap(r => (r.leads || []).map(l => ({ ...l, agent: r.agent })))
 const rawFindings = valid.flatMap(r => (r.findings || []).map(f => ({ ...f, _agent: r.agent })))
 const failedAgents = scanResults.length - valid.length
+const agentKeys = [...scanners.map(s => s.key), ...DISCOVERY_ANGLES.slice(0, discoveryRuns).map(a => 'DISC-' + a.key)]
+const failedAgentKeys = agentKeys.filter((_, i) => !scanResults[i])
 
 log('Raw findings: ' + rawFindings.length + ' from ' + valid.length + ' agents' + (failedAgents ? ' (' + failedAgents + ' returned nothing)' : ''))
 
@@ -346,7 +371,7 @@ function validate(f) {
     'You are an independent reviewer. Another agent claims the defect below. Decide on the merits, from the code, whether it is real.\n\n' +
     'LENS = validator. Re-derive the bug yourself: open the cited file(s), read the whole enclosing function and its callers, follow the code_path, and look for a guard the finder missed. ' +
     'Check that the evidence exists at or near the cited lines (whitespace and a few lines of drift are fine; invented code is not).\n' +
-    '- confirmed: the defect is real and the trigger can happen in normal use.\n' +
+    '- confirmed: the defect is real and the trigger can really happen. Unusual timing, a large input or many sessions still count: that is MEDIUM, not refuted.\n' +
     '- refuted: the evidence is wrong, a guard prevents it, the path cannot be reached, or it contradicts a documented design.\n' +
     '- uncertain: you could not settle it from the code (say exactly what would settle it).\n' +
     'Set severity to your own judgement after reading (LOW = real but minor).\n\n' +
@@ -362,6 +387,7 @@ function validate(f) {
     'code_path: ' + f.code_path + '\n' +
     'problem: ' + f.problem + '\n' +
     'reproduction: ' + f.reproduction + '\n' +
+    (f.alsoReportedAs ? 'other agents described it as: ' + f.alsoReportedAs.join('; ') + ' (if one of these is a separate real defect, say so in `reason`)\n' : '') +
     'evidence: ' + JSON.stringify(f.evidence) + '\n' +
     'guards the finder checked: ' + JSON.stringify(f.guards_checked) + '\n\n' +
     'Return your verdict via StructuredOutput.',
@@ -422,7 +448,9 @@ return {
   scopeLabel,
   stack,
   profilePath,
-  scannersRun: scanners.map(s => s.key),
+  scannersRun: scanners.map(s => s.key).filter(k => !failedAgentKeys.includes(k)),
+  failedAgentKeys,
+  unknownScanners,
   discoveryRuns,
   suppressionsSupplied: Boolean(suppressionBlock),
   stats: {
@@ -434,6 +462,7 @@ return {
     refuted: refuted.length,
     shipped: shipped.length,
     failedAgents,
+    failedValidators: judged.filter(j => !j.vote).length + unique.length - judged.length,
   },
   shipped,
   alsoNoted,

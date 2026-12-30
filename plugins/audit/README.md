@@ -18,7 +18,7 @@ shared memory per project.
 | `deadcode.dart` | script | Lists dead-code candidates in a Dart package, from the resolved AST. |
 | `ledger.mjs` | script | Remembers findings and verdicts, so a dismissed finding does not come back. |
 | `profile.mjs` | script | Detects the stack, and reads the project profile. |
-| `diff-impact.mjs` | script | Maps uncommitted changes to the symbols they touch and their callers. Needs `sqlite3` and a codegraph index. |
+| `diff-impact.mjs` | script | Lists what is not on the main branch yet, and with `sqlite3` and a codegraph index, the symbols it touches and their callers. |
 | `progress.mjs` | script | Shows the live progress of a background workflow run. |
 | `bughunt-local.mjs` | script | Runs the same bug hunt in sessions without the Workflow tool. |
 | `templates/profile.example.md` | template | A worked project profile. |
@@ -51,6 +51,16 @@ in `~/.claude/projects` on your machine. Another folder: `--transcripts=DIR`.
 
 Requires `git` and Node 18 or later. `deadcode.dart` also needs the Dart SDK and a package
 that has `analyzer` in its dependencies.
+
+## Changed in 2.1.0
+
+- A dismissal hides the same code only. Another problem of the same kind in the same function comes
+  back as `new`, marked `previouslyDismissed`.
+- The ledger keeps full paths. Versions before cut `core/src/lib.rs` to `src/lib.rs`, so packages
+  could share a verdict. The next `land` or `record` restores the paths; finding IDs stay.
+- `diff` covers the whole branch, not only uncommitted edits, and an empty diff stops the run.
+- `/audit:fix` proves a bug fix with a test, undoes a fix that breaks something, and no longer
+  dismisses a finding it could not locate.
 
 ## Renamed in 2.0.0
 

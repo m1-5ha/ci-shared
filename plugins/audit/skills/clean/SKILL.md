@@ -1,8 +1,8 @@
 ---
 name: clean
-description: Multi-agent subtractive audit. Readers read their share of the code in full, a script lists dead-code candidates, independent validators check the risky findings, and coverage and verdicts are recorded
+description: Find code to delete, merge or simplify without changing behaviour (dead code, duplication, over-engineering), with up to about 15 Opus agents that read their files in full. Use when the user asks for a cleanup or maintenance audit, dead code or duplication across a repo, an area or a branch. Reports only, audit:fix applies. Not for bugs (audit:bugs).
 argument-hint: "[diff | <area> | all | empty for the next sweep]"
-allowed-tools: Agent, Bash, Read, Write, Glob, Grep, WebSearch
+allowed-tools: Agent, Bash, Read, Write, Glob, Grep
 ---
 
 # Multi-Agent Code Maintenance Audit
@@ -53,15 +53,17 @@ Read `CLAUDE.md` and `.claude/CLAUDE.md`. They record where an apparent redundan
 load-bearing. **Anything documented as intentional is off the table.**
 
 If `land` returns `waiting` or `lost` entries, lead your report with them: those fixes are
-not on main (name the branch or worktree and the date), so this run will see the old code.
+not on main (name the branch or worktree and the date), so this run will see the old code. A
+`landed` row without a `commit` was never tied to one: open the file, and if the fix is not there
+`<LEDGER> set <id> --state=new`.
 
 ## PHASE 1: Plan the sweep
 
 | `$ARGUMENTS` | Plan |
 |---|---|
 | *(empty)* | `node "<tools>/coverage.mjs" plan --out=<work>/plan.json` (8 readers, 9,000 lines each) |
-| `all` | same, `--all --readers=N` with N = total lines / 9,000. State the scale first. |
-| `diff` | same, `--all --paths=<changed files, comma-separated>` from `git diff --name-only HEAD` plus untracked |
+| `all` | same, `--all --readers=N`, N = total lines (`coverage.mjs status --json`) / 9,000, rounded up. `plannedPercent` below 100: raise N. State the scale first. |
+| `diff` | same, `--all --paths=<changedFiles, comma-separated>` from `node "<tools>/diff-impact.mjs" --json`: this branch's commits, uncommitted edits and new files. `baseFallback` set: its commits are missing, ask for a `--base=<ref>`. No changed files: say so and stop |
 | an area | same, `--all --paths=<folder or glob>` |
 
 The plan takes files changed since they were last read, then files never read, then the
@@ -73,8 +75,8 @@ runs one line per stack and gives the judge every file:
 
 | Stack | Command |
 |---|---|
-| Any (JS/TS, Vue, Svelte, Astro, PHP, Python, Ruby, Go, Rust, Swift, Kotlin, Java, C#, shell) | `node "<tools>/deadcode.mjs" --out=<work>/dead.json` (seconds; counts words, so it misses a dead name another symbol shares) |
-| Dart, Flutter, in addition | `dart --packages=.dart_tool/package_config.json "<tools>/deadcode.dart" --out=<work>/dead-dart.json` from each folder with a `pubspec.yaml` (30 s; `flutter pub get` first in a fresh worktree) |
+| Any (JS/TS, Vue, Svelte, Astro, PHP, Python, Ruby, Go, Rust, Swift, Kotlin, Java, C#, shell) | `node "<tools>/deadcode.mjs" --out=<work>/candidates.json` (seconds; counts words, so it misses a dead name another symbol shares) |
+| Dart, Flutter, in addition | `dart --packages=.dart_tool/package_config.json "<tools>/deadcode.dart" --out=<work>/candidates-<package>.json` from each folder with a `pubspec.yaml`, one file per package (30 s; `flutter pub get` first in a fresh worktree) |
 | knip, vulture, `cargo machete`, `deadcode` (Go) | also run it when the repo already has it. Never install one |
 
 These are candidates, not findings: frameworks call by convention (delegates, hooks, model
@@ -86,9 +88,9 @@ State in one line: stack, planned lines and percent, number of agents, dead-code
 
 `subagent_type: "general-purpose"`, `model: "opus"`, `effort: "medium"`:
 
-- **one reader per plan group** (up to 8), all categories, on its own files;
+- **one reader per plan group**, all categories, on its own files;
 - **one cross-file DRY agent**, the only one that works by theme;
-- **one dead-code judge** when there are candidates (split above 200).
+- **one dead-code judge** per 200 candidates or part of it, each with its own range `<n>`.
 
 Write the shared brief once to `<work>/brief.md` and point every agent at it:
 
@@ -145,18 +147,21 @@ the repo, above all across folders, where no single reader sees both copies: err
 data access, UI structure, twins in another language (client and server, app and native), helpers that exist and are not used. Say
 why the copies will not diverge. Output: `<work>/dry.json`."
 
-**Dead-code prompt**: "Read `<work>/brief.md`. Judge each candidate in `<work>/dead*.json`
+**Dead-code prompt**: "Read `<work>/brief.md`. Judge each candidate in `<work>/candidates*.json`
 (range <a-b>). `test-only` is a finding only when the test exists for the dead member itself;
 a seam that lets a test observe live code (`debug*`, `@visibleForTesting`) stays. The same goes
 for `param-never-passed`: a clock, delay or client a test could inject stays when its siblings
 are injected. Check native code, string lookups, serialised names and generated code. Group
-by file. Output: `<work>/dead-findings.json`, plus `<work>/dead-verdicts.json` with one line per
-candidate ({name, verdict: dead|keep, reason}): a candidate you skip silently is lost."
+by file. Output: `<work>/judge-<n>-findings.json`, plus `<work>/judge-<n>-verdicts.json` with one line per
+candidate ({file, line, name, verdict: dead|keep, reason}): a candidate you skip silently is lost."
 
 ## PHASE 3: Consolidate and validate
 
-0. **Count the verdicts**: every candidate of `dead*.json` has one in `dead-verdicts.json`. Judge the
-   missing ones yourself.
+0. **Nothing missing**: run `coverage.mjs record` (Phase 4) first. If more than a few files were not
+   read in full, send them to one more reader now, so its findings go through this phase too. An
+   agent that wrote no output is sent again once, then named in the report. Every candidate of
+   `candidates*.json` has a verdict in `judge-*-verdicts.json`, matched on file, line and name. Judge
+   the missing ones yourself.
 1. **Merge** findings on the same site. Keep the fuller one.
 2. **Check the quotes** of every finding against the file with a small script, whitespace
    ignored. A quote that is not there moves the finding to the leads.
@@ -187,9 +192,8 @@ candidate ({name, verdict: dead|keep, reason}): a candidate you skip silently is
 node "<tools>/coverage.mjs" record --plan=<work>/plan.json --source=debug-code-maintenance
 ```
 
-It reads the agents' transcripts and prints `notReadInFull` and `scope`. If more than a few
-files are not read in full, send those files to one more reader before going on, then record
-again. Then write `{"findings": [...], "leads": [...], "dropped": [...]}` to
+It reads the agents' transcripts and prints `notReadInFull` and `scope`. Run it before Phase 3, and
+again after an extra reader. Then write `{"findings": [...], "leads": [...], "dropped": [...]}` to
 `.claude/audit/last-run.json` (write it in `<work>` and `cp` it) and:
 
 ```bash
@@ -211,9 +215,10 @@ Present by ledger bucket, using the first 8 characters of `fingerprint` as the I
 
 1. **Not on main yet**: `land` output and the `pending` bucket, with branch or worktree and date.
 2. `regression`, then `new`. An entry with `previouslyFixed` is a new problem in a symbol fixed
-   before: say so.
+   before, and one with `previouslyDismissed` quotes other code than the dismissed one: say so,
+   with the old note.
 3. `repeat`: "Still open", one line each. `partial`: one line each with `remaining`.
-4. `suppressed`: a count only.
+4. `suppressed`: a count, plus one line for each whose `matchStrength` is not `exact`.
 
 Summary table: ID · category glyph · file:line · what · net lines · effort · score · validated
 (yes / trivial). Glyphs: 🧱 over-engineering · ♻️ DRY · 📖 readability · 🏗 architecture · 🗑 dead code.

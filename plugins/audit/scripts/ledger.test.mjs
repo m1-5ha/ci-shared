@@ -29,6 +29,7 @@ import {
   normalisePath,
   queryEntries,
   recordRun,
+  repairPaths,
   setState,
   suppressionPrompt,
   suppressions,
@@ -81,6 +82,14 @@ describe('normalisation', () => {
       normalisePath('/home/someone/work/OtherClone/lib/src/a.dart', '/home/user/Proj'),
       'lib/src/a.dart',
     )
+  })
+
+  it('keeps the folder of a package, and does not mix up a sibling checkout', () => {
+    assert.equal(normalisePath('core/src/lib.rs', '/repo'), 'core/src/lib.rs')
+    assert.equal(normalisePath('/repo/core/src/lib.rs', '/repo'), 'core/src/lib.rs')
+    const repo = makeRepo()
+    mkdirSync(join(repo, 'core/src'), { recursive: true }); writeFileSync(join(repo, 'core/src/lib.rs'), 'x')
+    assert.equal(normalisePath(`${repo}-worktree/core/src/lib.rs`, repo), 'core/src/lib.rs')
   })
 
   it('leaves an already-relative path alone', () => {
@@ -655,12 +664,29 @@ describe('evidence-aware identity', () => {
     assert.equal(new Set(out.new.map(f => f.fingerprint)).size, 2)
   })
 
-  it('keeps suppressing a dismissed finding that quotes other lines', () => {
+  it('suppresses a dismissed finding on the same code, and leaves its entry as it was', () => {
+    const repo = makeRepo()
+    const first = recordRun(repo, { shipped: [finding({ evidence: OLD, title: 'Ours' })] }, { source: 's' })
+    setState(repo, [first.new[0].fingerprint], 'dismissed', 'by design')
+    const out = recordRun(repo, { shipped: [finding({ evidence: OLD, title: 'Reworded' })] }, { source: 's' })
+    assert.equal(out.suppressed.length, 1)
+    assert.equal(loadLedger(repo).entries[0].title, 'Ours')
+    // no quote to compare: the dismissal still holds
+    assert.equal(recordRun(repo, { shipped: [finding()] }, { source: 's' }).suppressed.length, 1)
+  })
+
+  it('does not hide another problem behind a dismissal, and stays quiet once that is dismissed too', () => {
     const repo = makeRepo()
     const first = recordRun(repo, { shipped: [finding({ evidence: OLD })] }, { source: 's' })
-    setState(repo, [first.new[0].fingerprint], 'dismissed', 'by design')
+    const fp = first.new[0].fingerprint
+    setState(repo, [fp], 'dismissed', 'by design')
     const out = recordRun(repo, { shipped: [finding({ evidence: OTHER })] }, { source: 's' })
-    assert.equal(out.suppressed.length, 1)
+    assert.equal(out.suppressed.length, 0)
+    assert.deepEqual(out.new[0].previouslyDismissed, { fingerprint: fp, note: 'by design' })
+    setState(repo, [out.new[0].fingerprint], 'dismissed', 'also fine')
+    const again = recordRun(repo, { shipped: [finding({ evidence: OTHER }), finding({ evidence: OLD })] }, { source: 's' })
+    assert.equal(again.suppressed.length, 2)
+    assert.equal(again.new.length, 0)
   })
 })
 
@@ -754,5 +780,85 @@ describe('fixed-pending and landing', () => {
     git(repo, 'commit', '-qam', 'fix')
     assert.equal(landPending(repo).landed.length, 1)
     assert.equal(stateOf(repo), 'fixed')
+  })
+})
+
+describe('verdicts that must survive a second write', () => {
+  it('keeps what a partial fix left alone when the commit is added later', () => {
+    const repo = makeRepo()
+    const fp = recordRun(repo, { shipped: [finding()] }, { source: 's' }).new[0].fingerprint
+    setState(repo, [fp], 'fixed-pending', 'x', { branch: 'fix', worktree: '/tmp/some-worktree', partial: 'site b logs' })
+    setState(repo, [fp], 'fixed-pending', 'y')
+    const entry = loadLedger(repo).entries[0]
+    assert.equal(entry.remaining, 'site b logs')
+    assert.equal(entry.branch, 'fix')
+    assert.equal(entry.worktree, '/tmp/some-worktree')
+    setState(repo, [fp], 'new'); setState(repo, [fp], 'fixed', 'z')
+    assert.equal(loadLedger(repo).entries[0].remaining, undefined)
+  })
+
+  it('does not announce an unsettled finding as a regression', () => {
+    const repo = makeRepo()
+    const fp = recordRun(repo, { shipped: [finding()] }, { source: 's' }).new[0].fingerprint
+    setState(repo, [fp], 'fixed', 'x')
+    const out = recordRun(repo, { alsoNoted: [finding({ _verdict: 'uncertain' })] }, { source: 's' })
+    assert.equal(out.regression.length, 0)
+    assert.equal(out.unsettled.length, 1)
+    assert.equal(loadLedger(repo).entries[0].state, 'fixed')
+    const again = recordRun(repo, { shipped: [finding({ _verdict: 'confirmed' })] }, { source: 's' })
+    assert.equal(again.regression.length, 1)
+  })
+})
+
+describe('paths cut by versions before 2.1.0', () => {
+  const setup = (...files) => {
+    const repo = makeRepo()
+    rmSync(join(repo, '.git'), { recursive: true }); execFileSync('git', ['init', '-q'], { cwd: repo })
+    for (const f of files) { mkdirSync(join(repo, f, '..'), { recursive: true }); writeFileSync(join(repo, f), 'x\n') }
+    execFileSync('git', ['add', '-A'], { cwd: repo })
+    return repo
+  }
+  const old = (over = {}) => ({ fingerprint: 'aaaaaaaaaaaa', file: 'src/lib.rs', line: 1, symbol: 'run', category: 'race-condition', title: 'T', severity: 'HIGH', state: 'dismissed', note: 'n', source: 's', runs: [], ...over })
+
+  it('restores the one file it can be, keeps the ID, and still suppresses', () => {
+    const repo = setup('core/src/lib.rs', 'ai/src/main.rs')
+    saveLedger(repo, { entries: [old()] })
+    const out = recordRun(repo, { shipped: [finding({ file: 'core/src/lib.rs', symbol: 'run' })] }, { source: 's' })
+    assert.equal(out.repairedPaths, 1)
+    assert.equal(out.suppressed.length, 1)
+    assert.equal(loadLedger(repo).entries[0].file, 'core/src/lib.rs')
+    assert.equal(loadLedger(repo).entries[0].fingerprint, 'aaaaaaaaaaaa')
+  })
+
+  it('does not guess between two files, so neither inherits the dismissal', () => {
+    const repo = setup('core/src/lib.rs', 'ai/src/lib.rs')
+    saveLedger(repo, { entries: [old()] })
+    const out = recordRun(repo, { shipped: [finding({ file: 'ai/src/lib.rs', symbol: 'run' })] }, { source: 's' })
+    assert.equal(out.new.length, 1)
+    assert.equal(out.ambiguousPaths[0].candidates.length, 2)
+  })
+
+  it('asks the archived runs when several files fit', () => {
+    const repo = setup('core/src/lib.rs', 'ai/src/lib.rs')
+    const f = finding({ file: 'ai/src/lib.rs', symbol: 'run' })
+    recordRun(repo, { shipped: [f] }, { source: 's' })
+    const data = { entries: [old({ fingerprint: fingerprint({ ...f, file: 'src/lib.rs' }, repo) })] }
+    assert.equal(repairPaths(repo, data).repaired[0].to, 'ai/src/lib.rs')
+  })
+
+  it('does not move the entry of a deleted file onto another file', () => {
+    const repo = setup('lib/main.dart', 'example/lib/main.dart')
+    const git = (...a) => execFileSync('git', ['-c', 'user.email=t@t', '-c', 'user.name=t', '-c', 'commit.gpgsign=false', '-c', 'core.hooksPath=/dev/null', ...a], { cwd: repo })
+    git('commit', '-qm', 'base'); git('rm', '-q', 'lib/main.dart'); git('commit', '-qm', 'gone')
+    saveLedger(repo, { entries: [old({ file: 'lib/main.dart' })] })
+    const out = recordRun(repo, { shipped: [finding({ file: 'example/lib/main.dart', symbol: 'run', severity: 'CRITICAL' })] }, { source: 's' })
+    assert.equal(out.repairedPaths, undefined)
+    assert.equal(out.new.length, 1)
+  })
+
+  it('leaves a file no tracked file ends with alone', () => {
+    const repo = setup('core/src/other.rs')
+    const data = { entries: [old()] }
+    assert.deepEqual(repairPaths(repo, data), { repaired: [], ambiguous: [] })
   })
 })

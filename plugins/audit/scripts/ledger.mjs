@@ -32,8 +32,8 @@
 
 import { execFileSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
-import { existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from 'node:fs'
-import { dirname, join, relative, resolve, sep } from 'node:path'
+import { existsSync, mkdirSync, readFileSync, readdirSync, realpathSync, writeFileSync } from 'node:fs'
+import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
 const LEDGER_VERSION = 1
@@ -124,23 +124,29 @@ function paths(repoRoot) {
 // ---------------------------------------------------------------------------
 
 /**
- * Repo-relative, forward-slashed, no leading `./`. Absolute paths from a
- * different checkout (a CI runner, another clone) are reduced to the part
- * after the repo name so they still match a local ledger.
+ * Repo-relative, forward-slashed, no leading `./`. A relative path is kept
+ * whole: `core/src/lib.rs` and `ai/src/lib.rs` are two files. An absolute path
+ * from another checkout (a worktree, a CI runner) is reduced to its longest
+ * ending that exists here, or failing that to its first source root.
  */
 export function normalisePath(file, repoRoot) {
-  let p = String(file || '').trim().replace(/\\/g, '/')
+  const p = String(file || '').trim().replace(/\\/g, '/')
   if (!p) return ''
+  if (!/^(\/|[A-Za-z]:\/)/.test(p)) return p.replace(/^(\.\/)+/, '')
   if (repoRoot) {
-    const abs = p.startsWith('/') ? p : null
-    if (abs && abs.startsWith(repoRoot.replace(/\\/g, '/'))) {
-      p = relative(repoRoot, abs).split(sep).join('/')
+    const root = repoRoot.replace(/\\/g, '/').replace(/\/$/, '')
+    if (p.startsWith(root + '/')) return p.slice(root.length + 1)
+    const parts = p.split('/').filter(Boolean)
+    for (let i = 1; i < parts.length; i++) {
+      const tail = parts.slice(i).join('/')
+      if (existsSync(join(repoRoot, tail))) return tail
     }
   }
-  // Fallback for absolute paths from a foreign checkout: keep from the first
-  // recognised source root onward so `/Users/x/Proj/lib/a.dart` == `lib/a.dart`.
-  // Stack-agnostic: covers the conventional source roots across ecosystems.
-  // Extend per repo with `source_roots:` in .claude/audit/profile.md.
+  return cutToSourceRoot(p)
+}
+
+/** From the first conventional source root on. All paths were cut this way before 2.1.0. */
+function cutToSourceRoot(p) {
   const extraRoots = (process.env.DEBUG_AUDIT_SOURCE_ROOTS || '')
     .split(',').map(s => s.trim()).filter(Boolean)
   const roots = [...new Set([
@@ -149,8 +155,56 @@ export function normalisePath(file, repoRoot) {
     ...extraRoots,
   ])].map(r => r.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'))
   const anchor = p.match(new RegExp(`(?:^|/)((?:${roots.join('|')})/.*)$`))
-  if (anchor) p = anchor[1]
-  return p.replace(/^\.\//, '')
+  return (anchor ? anchor[1] : p).replace(/^\.\//, '')
+}
+
+/**
+ * Give entries recorded before 2.1.0 their full path back. Only when it is
+ * certain: the stored path does not exist and never did (a deleted file is not
+ * a cut path), and one tracked file ends with it, or an archived run names
+ * which of several it was. A shallow clone cannot tell, so nothing is touched. The fingerprint, which is
+ * the ID in reports and notes, stays. Returns what changed and what is unclear.
+ */
+export function repairPaths(repoRoot, data) {
+  const out = { repaired: [], ambiguous: [] }
+  const broken = data.entries.filter(e => e.file && !existsSync(join(repoRoot, e.file)))
+  if (!broken.length) return out
+  if (git(repoRoot, 'rev-parse', '--is-shallow-repository') !== 'false') return out
+  const deleted = new Set((git(repoRoot, '-c', 'core.quotePath=false', 'log', '--format=', '--name-only', '--diff-filter=D', '--no-renames') || '').split('\n'))
+  const names = (git(repoRoot, '-c', 'core.quotePath=false', 'ls-files') || '').split('\n').filter(Boolean)
+  let archived = null
+  for (const entry of broken) {
+    if (deleted.has(entry.file)) continue
+    let candidates = names.filter(n => n.endsWith('/' + entry.file) && cutToSourceRoot(n) === entry.file)
+    if (candidates.length > 1) {
+      archived = archived || archivedPaths(repoRoot)
+      const seen = archived.get(entry.fingerprint)
+      if (seen) candidates = candidates.filter(n => seen.has(n))
+    }
+    if (candidates.length === 1) {
+      out.repaired.push({ fingerprint: entry.fingerprint, from: entry.file, to: candidates[0] })
+      entry.file = candidates[0]
+    } else if (candidates.length) out.ambiguous.push({ fingerprint: entry.fingerprint, file: entry.file, candidates })
+  }
+  return out
+}
+
+/** Old fingerprint -> the full paths archived runs gave for it. */
+function archivedPaths(repoRoot) {
+  const { runsDir } = paths(repoRoot)
+  const map = new Map()
+  if (!existsSync(runsDir)) return map
+  for (const file of readdirSync(runsDir).filter(f => f.endsWith('.json'))) {
+    let payload
+    try { payload = JSON.parse(readFileSync(join(runsDir, file), 'utf8')).payload } catch { continue }
+    for (const f of extractFindings(payload)) {
+      const full = normalisePath(f.file, repoRoot)
+      const old = createHash('sha1').update(`${cutToSourceRoot(full)}|${normaliseCategory(f.category)}|${symbolOf(f)}`).digest('hex').slice(0, 12)
+      if (!map.has(old)) map.set(old, new Set())
+      map.get(old).add(full)
+    }
+  }
+  return map
 }
 
 /** lowercase, non-alphanumerics collapsed to single dashes. */
@@ -275,10 +329,11 @@ function sameEvidence(keys, entry) {
 
 export function matchEntry(finding, entry, repoRoot, lineWindow = DEFAULT_LINE_WINDOW) {
   const fp = finding._fingerprint || fingerprint(finding, repoRoot)
-  if (fp === entry.fingerprint) return { strength: 'exact', reason: 'identical fingerprint' }
-
   const path = normalisePath(finding.file, repoRoot)
+  // The file first: an entry whose path was repaired keeps its old fingerprint,
+  // which may be the one of another file today.
   if (path !== entry.file) return null
+  if (fp === entry.fingerprint) return { strength: 'exact', reason: 'identical fingerprint' }
 
   const symbol = symbolOf(finding)
   if (symbol && entry.symbol) {
@@ -383,11 +438,15 @@ export function extractFindings(payload) {
  *
  * Outcome per finding:
  *   suppressed — matched a dismissed/wontfix entry. Not reported to the user.
+ *                Only when it quotes the same code (or a side quotes none):
+ *                other code is `new` with `previouslyDismissed`.
  *   regression — matched an entry marked `fixed`. Reopened and flagged loudly.
  *                Only when it quotes the same code (or a side quotes none):
  *                other code in a fixed symbol is `new` with `previouslyFixed`.
  *   pending    — matched a fix that is not on main yet.
  *   partial    — matched a fix that deliberately left some sites alone.
+ *   unsettled  — matched a `fixed` entry, but the validator could not confirm it.
+ *                The entry stays `fixed`: a doubt is not a regression.
  *   repeat     — matched an open entry (new/confirmed). seenCount incremented.
  *   new        — no match. Added as `new`.
  */
@@ -395,11 +454,14 @@ export function recordRun(repoRoot, payload, { source = 'unknown', scope = '', r
   const stamp = now || new Date().toISOString()
   const id = runId || `${stamp.replace(/[:.]/g, '-')}-${source}`
   const data = loadLedger(repoRoot)
+  const repair = repairPaths(repoRoot, data)
   const findings = extractFindings(payload)
 
   const result = {
     runId: id, source, scope, at: stamp,
-    new: [], repeat: [], regression: [], pending: [], partial: [], suppressed: [], enriched: [],
+    new: [], repeat: [], regression: [], pending: [], partial: [], unsettled: [], suppressed: [], enriched: [],
+    ...(repair.repaired.length ? { repairedPaths: repair.repaired.length } : {}),
+    ...(repair.ambiguous.length ? { ambiguousPaths: repair.ambiguous } : {}),
   }
 
   // Collapse duplicates inside this run before touching the ledger. Same
@@ -422,14 +484,19 @@ export function recordRun(repoRoot, payload, { source = 'unknown', scope = '', r
     let match = null
     let best = Infinity
     let previouslyFixed = null
+    let previouslyDismissed = null
     for (const entry of data.entries) {
       const m = matchEntry(finding, entry, repoRoot)
       if (!m) continue
       const same = sameEvidence(keys, entry)
       // Other code than the one that was fixed, or than the entry another
       // finding of this run already took: not this entry.
-      if (same === false && (entry.state === 'fixed' || claimed.has(entry.fingerprint))) {
+      // Nor the one that was dismissed: a dismissal covers the code it was about,
+      // not every later bug of the same kind in the same function.
+      const settled = entry.state === 'fixed' || SUPPRESSING_STATES.has(entry.state)
+      if (same === false && (settled || claimed.has(entry.fingerprint))) {
         if (entry.state === 'fixed') previouslyFixed = previouslyFixed || entry.fingerprint
+        else if (settled) previouslyDismissed = previouslyDismissed || entry
         continue
       }
       // A shared quote is the strongest signal, then the match strength.
@@ -458,7 +525,11 @@ export function recordRun(repoRoot, payload, { source = 'unknown', scope = '', r
       title: String(finding.title || '(untitled)'),
       tier: finding._tier || 'shipped',
     }
+    if (finding._verdict) summary.verdict = finding._verdict
     if (!matched && previouslyFixed) summary.previouslyFixed = previouslyFixed
+    if (!matched && previouslyDismissed) {
+      summary.previouslyDismissed = { fingerprint: previouslyDismissed.fingerprint, note: previouslyDismissed.note || '' }
+    }
 
     if (!matched) {
       const entry = {
@@ -478,6 +549,7 @@ export function recordRun(repoRoot, payload, { source = 'unknown', scope = '', r
         runs: [id],
       }
       if (previouslyFixed) entry.previouslyFixed = previouslyFixed
+      if (previouslyDismissed) entry.previouslyDismissed = previouslyDismissed.fingerprint
       enrich(entry, finding)
       data.entries.push(entry)
       result.new.push(summary)
@@ -491,7 +563,8 @@ export function recordRun(repoRoot, payload, { source = 'unknown', scope = '', r
     matched.line = summary.line
     // Re-sighting is also the moment to fill in metadata the entry is missing,
     // e.g. an entry recorded before the producing command emitted `effort`.
-    const enriched = enrich(matched, finding)
+    // A dismissed entry keeps the title and the code its note is about.
+    const enriched = enrich(matched, finding, { onlyMissing: SUPPRESSING_STATES.has(matched.state) })
     if (enriched.length) {
       result.enriched.push({ fingerprint: matched.fingerprint, fields: enriched })
     }
@@ -514,6 +587,10 @@ export function recordRun(repoRoot, payload, { source = 'unknown', scope = '', r
     }
     if (matched.state === 'fixed' && matched.remaining) {
       result.partial.push({ ...summary, remaining: matched.remaining })
+      continue
+    }
+    if (matched.state === 'fixed' && finding._verdict === 'uncertain') {
+      result.unsettled.push({ ...summary, state: 'fixed' })
       continue
     }
     if (matched.state === 'fixed') {
@@ -663,7 +740,7 @@ function git(cwd, ...args) {
 }
 
 /** Main refs that exist: the local branch and its remote. */
-function mainRefs(repoRoot) {
+export function mainRefs(repoRoot) {
   const remote = git(repoRoot, 'symbolic-ref', '--short', 'refs/remotes/origin/HEAD')
   const names = [remote, remote?.replace(/^origin\//, ''), 'main', 'master', 'origin/main', 'origin/master']
   return [...new Set(names.filter(Boolean))].filter(r => git(repoRoot, 'rev-parse', '--verify', '-q', `${r}^{commit}`))
@@ -686,7 +763,12 @@ export function isOnMain(repoRoot, commit) {
  */
 export function landPending(repoRoot, { dryRun = false } = {}) {
   const data = loadLedger(repoRoot)
-  const out = { landed: [], waiting: [], lost: [] }
+  const repair = repairPaths(repoRoot, data)
+  const out = {
+    landed: [], waiting: [], lost: [],
+    ...(repair.repaired.length ? { repairedPaths: repair.repaired.length } : {}),
+    ...(repair.ambiguous.length ? { ambiguousPaths: repair.ambiguous } : {}),
+  }
   const refs = mainRefs(repoRoot)
   for (const entry of data.entries) {
     if (entry.state !== 'fixed-pending') continue
@@ -711,7 +793,7 @@ export function landPending(repoRoot, { dryRun = false } = {}) {
       entry.landedAt = new Date().toISOString()
     }
   }
-  if (out.landed.length && !dryRun) saveLedger(repoRoot, data)
+  if ((out.landed.length || repair.repaired.length) && !dryRun) saveLedger(repoRoot, data)
   return out
 }
 
@@ -732,7 +814,6 @@ export function setState(repoRoot, fingerprints, state, note, extra = {}) {
       throw new Error(`Commit ${extra.commit} is not on main: use --state=fixed-pending, then \`land\` once it is merged`)
     }
   }
-  const worktree = extra.worktree ? resolve(extra.worktree) : repoRoot
   const data = loadLedger(repoRoot)
   const wanted = new Set(fingerprints)
   const changed = []
@@ -743,13 +824,17 @@ export function setState(repoRoot, fingerprints, state, note, extra = {}) {
       missing.push(fp)
       continue
     }
+    // A second `set` on a fix, to add its commit, keeps what the first recorded.
+    const wasFix = entry.state === 'fixed' || entry.state === 'fixed-pending'
+    const wasPending = entry.state === 'fixed-pending'
+    const worktree = extra.worktree ? resolve(extra.worktree) : (wasPending && entry.worktree) || repoRoot
     entry.state = state
     if (note !== undefined && note !== null && note !== '') entry.note = note
     if (state === 'fixed-pending') {
-      entry.pendingSince = new Date().toISOString()
-      entry.branch = extra.branch || git(worktree, 'rev-parse', '--abbrev-ref', 'HEAD') || ''
+      if (!wasPending || !entry.pendingSince) entry.pendingSince = new Date().toISOString()
+      entry.branch = extra.branch || (wasPending && !extra.worktree && entry.branch) || git(worktree, 'rev-parse', '--abbrev-ref', 'HEAD') || ''
       entry.worktree = worktree
-      entry.baseCommit = git(worktree, 'rev-parse', 'HEAD') || ''
+      if (!wasPending || extra.worktree || !entry.baseCommit) entry.baseCommit = git(worktree, 'rev-parse', 'HEAD') || ''
       if (commit) entry.commit = commit
       else delete entry.commit
     } else if (commit) {
@@ -757,7 +842,7 @@ export function setState(repoRoot, fingerprints, state, note, extra = {}) {
     }
     if (state === 'fixed' || state === 'fixed-pending') {
       if (extra.partial) entry.remaining = extra.partial
-      else delete entry.remaining
+      else if (!wasFix || extra.partial === '') delete entry.remaining
     }
     changed.push({ fingerprint: entry.fingerprint, file: entry.file, line: entry.line, title: entry.title, state })
   }
@@ -784,6 +869,7 @@ export function suppressionPrompt(entries) {
     '',
     '## ALREADY TRIAGED — do not report these again',
     'A human reviewer has already examined and dismissed the findings below. Do NOT report them, or minor re-wordings of them. Spend your effort elsewhere.',
+    'A DIFFERENT defect in the same function or file is a new finding: report it, and quote its code.',
     'If you believe one of them is genuinely a real bug after all, do NOT file it as a finding — note it in `coverage.not_reached` with your reasoning so a human can reopen it deliberately.',
     ...lines,
     truncated,
@@ -829,7 +915,7 @@ COMMANDS
                           --source=NAME   which command produced it
                           --scope=LABEL   scope the run covered
                           Prints a JSON outcome: new / repeat / regression /
-                          pending / partial / suppressed.
+                          pending / partial / unsettled / suppressed.
 
   list                    Query ledger entries.
                           --state=new,confirmed   --severity=CRITICAL,HIGH
@@ -1009,7 +1095,7 @@ function main(argv) {
       if (flags.format === 'table') {
         const o = run.outcome || {}
         process.stdout.write(`Run ${o.runId} (${o.source}, scope=${o.scope || 'n/a'})\n\n`)
-        for (const bucket of ['new', 'regression', 'repeat', 'pending', 'partial', 'suppressed']) {
+        for (const bucket of ['new', 'regression', 'repeat', 'pending', 'partial', 'unsettled', 'suppressed']) {
           const rows = (o[bucket] || []).map(f => [f.fingerprint, f.severity, `${f.file}:${f.line}`, f.title])
           process.stdout.write(`${bucket.toUpperCase()} (${(o[bucket] || []).length})\n${table(rows, ['FINGERPRINT', 'SEV', 'LOCATION', 'TITLE'])}\n\n`)
         }
@@ -1053,7 +1139,7 @@ function main(argv) {
 }
 
 // Only run the CLI when invoked directly, so tests can import the module.
-if (process.argv[1] && resolve(process.argv[1]) === resolve(fileURLToPath(import.meta.url))) {
+if (process.argv[1] && realpathSync(process.argv[1]) === realpathSync(fileURLToPath(import.meta.url))) {
   try {
     process.exit(main(process.argv.slice(2)))
   } catch (err) {

@@ -1,8 +1,8 @@
 ---
 name: fix
-description: Validate each finding with an independent agent and auto-fix only the confirmed ones, writing every verdict back to the ledger
+description: Validate findings of audit:bugs or audit:clean with independent agents, fix only the confirmed ones, and record every verdict. Use for findings in the audit ledger (new, latest, confirmed, an id) or a pasted list of findings. Not for an ordinary request to fix one bug.
 argument-hint: "[new | latest | confirmed | <id>[,<id>] | pasted findings]   (+ --effort=trivial --severity=HIGH --source=NAME)"
-allowed-tools: Agent, SendMessage, Bash, Read, Glob, Grep, AskUserQuestion
+allowed-tools: Agent, SendMessage, Bash, Read, Write, Edit, Glob, Grep, AskUserQuestion
 ---
 
 # Validate and Fix Findings
@@ -70,12 +70,14 @@ git worktree list
 - `waiting`: older fixes that never reached main. Name them (branch or worktree, date) before
   you start. If this run edits the same files, land those first or say why not.
 - `lost`: the edit is gone and main has no commit for it. Set the entry back to `new`.
+- `landed` without a `commit`: a later commit touched the file, which does not prove the fix is in
+  it. Open the code; if the fix is not there, set the entry back to `new`.
 - **Other sessions.** Uncommitted files you did not touch belong to someone. Check for
   transcripts written in the last 15 minutes other than your own:
   `find ~/.claude/projects/<this repo's folder> -maxdepth 1 -name '*.jsonl' -mmin -15`.
 
-**Work in the main checkout only when `git status` is clean and no other session is active.**
-Otherwise make a worktree next to the repo (never under `/tmp`, a reboot wipes it) on a branch
+**Work in the main checkout only when `git status` is clean (`.claude/audit/` aside: the audits write
+there) and no other session is active.** Otherwise make a worktree next to the repo (never under `/tmp`, a reboot wipes it) on a branch
 from main, run the project's setup there, and give every agent that absolute path as its root.
 Findings on files another session has uncommitted wait: list them, do not fix them.
 
@@ -152,13 +154,16 @@ rather than asking again.
 | `$ARGUMENTS` | Command |
 |---|---|
 | `new` | `<LEDGER> list --state=new --format=json` |
-| `latest` | `<LEDGER> latest --format=json` (add `--source=NAME` when two audits ran close together) → validate the `outcome.new` + `outcome.regression` buckets |
+| `latest` | `<LEDGER> latest --format=json` (add `--source=NAME` when two audits ran close together) → the ids of `outcome.new` + `outcome.regression`, kept only if `<LEDGER> list --state=new` with the user's other flags still has them. `latest` is a snapshot and ignores `--severity` and `--effort` |
 | `confirmed` | `<LEDGER> list --state=confirmed --format=json` |
 | hex ids (`a1b2c3d4` or `a1b2c3d4,ff00aa11`) | `<LEDGER> show <id>` for each |
 | anything else | Treat as **pasted findings** and parse as free text (below) |
 
 Any of `--severity=CRITICAL,HIGH`, `--effort=trivial,moderate,significant` and
 `--source=NAME` may accompany a selector; pass them straight through to `list`.
+
+**More than 20 findings**: do the 20 worst (or cheapest, for a cleanup) and say how many wait. Each
+one costs an Opus agent, and a diff nobody can review is not a result.
 
 `--effort` is how you work a maintenance audit tier by tier. `--source` matters once you
 have run more than one audit: without it, `new` mixes bug findings and maintenance
@@ -170,10 +175,17 @@ it rather than guessing. If a selector returns fewer entries than expected, run
 
 Each ledger entry carries `fingerprint`, `file`, `line`, `symbol`, `category`, `title`,
 `severity` and `state`. The ledger stores a finding's *identity*, not its full prose. For
-the full problem/reproduction/evidence text, read `.claude/audit/last-run.json` (or the
-matching archive under `.claude/audit/runs/`) and match on file+line. If you cannot find
+the full problem/reproduction/evidence text, read the archive of the last run in the entry's `runs`
+(`.claude/audit/runs/<run>.json`, `payload`) and match on file, symbol and title. `last-run.json` holds
+only the latest audit, whichever it was. If you cannot find
 the prose, the agent still has file, line, symbol, category and title, which is enough to
 locate and re-derive the issue — say so in the dispatch prompt rather than inventing detail.
+
+**KIND.** Mark every finding `bug` or `cleanup`; the two have opposite proofs, and a bug judged as a
+cleanup gets thrown away for saving no lines. `cleanup`: the entry's `source` is
+`debug-code-maintenance` or it has `lines_saved`, or a pasted finding claims only that code can go or
+shrink with the same behaviour. Everything else, and any doubt: `bug`. A missing `reproduction` says
+nothing, the prose may just be lost.
 
 **Empty result is a valid outcome.** If the selector returns nothing, say "No findings
 match `<selector>`" plus the current `<LEDGER> stats`, and stop. Do not fall back to scanning.
@@ -197,13 +209,35 @@ fresh run so their verdicts still persist.
 
 ---
 
+## PHASE 1b: Check the checkout against the findings
+
+**The checkout must hold the audited code.** A worktree from main lacks what was audited on a branch
+or before a commit, and an agent there finds nothing. For each finding, in
+the audited checkout:
+`git diff --quiet <worktree base> -- <its files>`, and none of them untracked. If they differ:
+- by commits of the current branch: base the worktree on that branch;
+- by uncommitted edits the user asked to audit (`/audit:bugs diff`, `/audit:clean diff`) and no other
+  session is active: fix those findings in that checkout, one agent at a time, and commit nothing
+  there, the edits are not yours;
+- otherwise hold the finding back and list it. It keeps its state.
+
+`<ROOT>` below is the absolute path of the checkout you chose. `<BASE>` is its state before any fix:
+`git rev-parse HEAD`, or with uncommitted edits in it, the commit that `git stash create` prints. That
+command changes nothing in the checkout; it lets reviews and the "was it red before?" check tell the
+user's edits from the fixes. It leaves out untracked files: note which exist now.
+
+---
+
 ## PHASE 2: Group by file (conflict avoidance)
 
 Before dispatching, build the **full** file set each finding touches:
 
 - its `file`, plus
 - every path in its `related_files`, plus
-- any additional path named in the finding's prose ("Also: `x.ts:33`").
+- any additional path named in the finding's prose ("Also: `x.ts:33`"), plus
+- for a `bug`, the existing test file its test would go into.
+
+This set is what the agent may edit: `<OWNED>`.
 
 Using `file` alone is not enough and will corrupt edits. A DRY finding's identity anchors
 on one path, but its fix edits every duplicate site. Two findings whose primary files
@@ -227,15 +261,16 @@ everything.
 
 ## PHASE 3: Dispatch validator-fixer agents (parallel)
 
-Dispatch all assignments simultaneously in a single response (one `Task` call per
+Dispatch the assignments in parallel in a single response, at most 8 at a time (one `Agent` call per
 assignment), `subagent_type: "general-purpose"`, `model: "opus"`, `effort: "medium"`, for every assignment. Never `sonnet`.
 
 Substitute into the prompt below:
+- `{{ROOT}}` → `<ROOT>`; `{{OWNED_FILES}}` → `<OWNED>` for this agent's findings
 - `{{STACK}}` → `<PROFILE>.stack` (or "this codebase" if no profile)
 - `{{CONSTRAINTS}}` → `<PROFILE>.constraints` + `<PROFILE>.neverFlag`, or "See CLAUDE.md."
 - `{{GENERATED}}` → `<PROFILE>.generatedGlobs`, or "any file with a generated-code header"
 - `{{FINDINGS}}` → the verbatim text of the findings assigned to this agent. **Prefix each
-  with its ledger id** (`[a1b2c3d4]`) when it has one, and require the agent to echo it
+  with its ledger id and KIND** (`[a1b2c3d4] KIND: bug`), and require the agent to echo it
   back — Phase 6 needs it to write the verdict to the right entry.
 - `{{SHARED_FILE_NOTE}}` → when the agent owns multiple findings on the same file: "These
   findings touch the same file(s). Process them strictly in order: fully validate-and-fix
@@ -245,6 +280,13 @@ Substitute into the prompt below:
 ```
 You are an independent finding validator and fixer for this codebase: {{STACK}}.
 You handle the finding(s) below and nothing else. {{SHARED_FILE_NOTE}}
+
+CHECKOUT: {{ROOT}}
+Read, edit and run commands only under this path (`cd` there first, absolute paths in tools). The
+same file may exist in another checkout: never open or edit it there.
+FILES YOU MAY EDIT: {{OWNED_FILES}}, and new test files you create. Other agents are editing other
+files right now. If the fix needs a file that is not yours, change nothing for that finding and
+report it under "Needs other files". Never run git stash, checkout, restore, reset or commit.
 
 PROJECT CONSTRAINTS (a fix that violates one of these is not a fix):
 {{CONSTRAINTS}}
@@ -273,9 +315,11 @@ the code by symbol or pattern.
 Assign exactly one status:
 - CONFIRMED — the issue exists exactly as described.
 - PARTIALLY VALID — it exists but with caveats (e.g. mitigated on some paths).
-- ALREADY FIXED — the code changed and the issue no longer exists.
-- NOT FOUND — cannot reproduce or verify the claimed issue.
-- FALSE POSITIVE — incorrectly identified (explain why).
+- ALREADY FIXED — the code changed and the issue no longer exists. Name the commit or the guard.
+- NOT FOUND — the code the finding describes is not in this checkout. Say what you searched and
+  what git history shows. Code that is there but that you cannot judge is UNSURE, not NOT FOUND.
+- FALSE POSITIVE — you can point at what disproves it: a guard, an unreachable path, a documented
+  design (path:line). "I could not reproduce it" is not a disproof: that is UNSURE.
 - UNSURE — you cannot settle it with confidence (see "When in doubt" below).
 
 ## When in doubt (applies to Steps B, D and E)
@@ -307,6 +351,13 @@ user-visible bug · 💾 leak · ⚡ race · 🔄 state · 🐌 performance. Plu
 Root cause, the correct strategy (the right fix, not a band-aid), the concrete change,
 side effects, and how to verify.
 
+## Step D2: Pin it with a test first (KIND: bug)
+Follow the repo's own rule on tests for fixes if CLAUDE.md has one. Otherwise: turn the reproduction
+into an automated test, run that test alone and see it fail for the reason the finding gives, then
+fix, then see it pass. A test that already passes means your understanding or the finding is wrong:
+back to Step B. If no host test can reproduce it (native, device-only, no test setup), say "Not
+pinned: <reason>". A failure in a file another agent is editing is not yours: wait a moment, run again.
+
 ## Step E: Apply the fix — GATED
 Apply ONLY when the status is CONFIRMED or PARTIALLY VALID.
 - ALREADY FIXED / NOT FOUND / FALSE POSITIVE → make ZERO code changes. Report only.
@@ -321,14 +372,14 @@ Apply ONLY when the status is CONFIRMED or PARTIALLY VALID.
   required" and explain precisely what should change instead.
 - For PARTIALLY VALID, fix only the paths where the issue genuinely exists; do not over-reach.
   Report every site you left alone and why under "Left alone": the ledger keeps it.
-- For a cleanup (no `reproduction`): check EVERY claimed site before you edit the first one.
+- For KIND: cleanup only: check EVERY claimed site before you edit the first one.
   Count net lines, helper and imports included. If the change saves nothing net and removes
   no concept, or only moves code, the status is FALSE POSITIVE.
 
 ## Step F: Self-check
 For any file you modified, re-read the changed region and confirm the edit is syntactically
-coherent and complete. Do NOT run the project's analyzer yourself (the orchestrator runs it
-once globally). List every file:line you changed.
+coherent and complete. Run only your own pinning test. Do NOT run the project's analyzer or its
+whole suite (the orchestrator does, once). List every file:line you changed and every file you created.
 
 ## Your report (return exactly this, once per finding)
 ### Finding: [ledger id if given] [one-line restatement]
@@ -338,6 +389,8 @@ once globally). List every file:line you changed.
 - Risk (if confirmed): severity + impact + trigger
 - Action taken: [FIX APPLIED | NO CHANGE — not confirmed | NO CHANGE — manual fix required | NO CHANGE — awaiting senior review]
 - Changes: for each modified file, `path:line` with a one-line before→after summary (or "none")
+- Test: "Pinned by <file>: failed before, passes after" or "Not pinned: <reason>" (KIND: bug)
+- Needs other files: path and why (or "none")
 - Left alone: each claimed site you did not change, `path:line` and the reason (or "none")
 - Net lines: deleted minus added (cleanups only)
 - Verification: how a human should confirm the fix
@@ -350,6 +403,12 @@ once globally). List every file:line you changed.
 ```
 
 ---
+
+## PHASE 3a: Fixes that need a file of another agent
+
+When every agent has returned, resume those with a "Needs other files" entry one at a time
+(`SendMessage`): "The others are done. You may now also edit <files>. Re-read them, then continue from
+Step D." One at a time, because their file sets now overlap.
 
 ## PHASE 3b: Escalate UNSURE findings (opus first, Fable last)
 
@@ -383,7 +442,7 @@ Reviewer prompt (opus and Fable):
 ```
 You are a senior reviewer for this codebase: {{STACK}}. Another agent validating a
 finding got stuck and needs your ruling. Do NOT edit any file: you rule, the original
-agent applies. Read only what the question needs.
+agent applies. Read only what the question needs. CHECKOUT: {{ROOT}}, read only there.
 
 PROJECT CONSTRAINTS:
 {{CONSTRAINTS}}
@@ -407,7 +466,7 @@ Read the files it names, and anything else you need. Answer its question, then r
 
 Then hand each ruling back to the **original** agent with `SendMessage` (its context is
 intact, so it does not re-read everything): "Senior review ruling for [id]: <ruling>.
-Continue from Step C for this finding, apply the ruling, and return the standard report."
+Continue from Step C for this finding, including the test of Step D2, apply the ruling, and return the standard report."
 Dispatch all these resumes in one response. Gates still apply: a ruling of ALREADY FIXED /
 NOT FOUND / FALSE POSITIVE means zero code changes.
 
@@ -431,15 +490,18 @@ The agent that validated a finding also fixed it, and tests miss what they do no
 someone else reads the result. Dispatch reviewers in one message (`opus`, `effort: "medium"`),
 one per group of up to 6 fixes in neighbouring files, for every fix that is not a plain
 deletion of unreferenced code. Skip this phase when all of them are, unless the profile has no
-`verify.test`: with no tests this review is the only proof, so every fix gets one.
+`verify.test`: with no tests this review is the only proof, so every fix gets one. A new file is not in
+`git diff`: list the ones the reports name.
 
 ```
 Read-only review for this codebase: {{STACK}}. Another agent applied the fixes below. You get
 the findings and the diff, not its reasoning. PROJECT CONSTRAINTS: {{CONSTRAINTS}}
 FINDINGS: {{FINDINGS}}
-DIFF: run `git -C <checkout> diff <base> -- <files>`, and read the changed files in full.
-For a bug: is the root cause gone on every path, and what else changed?
-For a cleanup: behaviour must be identical. Compare old and new branch by branch: awaits and
+DIFF: run `git -C <ROOT> diff <BASE> -- <files>`. New files, not in the diff: <list>. Read the
+changed and new files in full. Edit nothing.
+For KIND: bug: is the root cause gone on every path, what else changed, and does the new test fail
+without the fix?
+For KIND: cleanup: behaviour must be identical. Compare old and new branch by branch: awaits and
 their order, null and error cases, dispose and mounted checks, logs a test asserts, defaults,
 platform guards, public API used by native code or tests.
 Per finding: {id, verdict: ok | behaviour-change | incomplete | overreach, file:line, what
@@ -447,7 +509,10 @@ input or state shows it}. An empty list of problems is a valid answer.
 ```
 
 Send each problem back to the agent that made the fix (`SendMessage`), once. If it still
-disagrees, revert that fix and set the finding to `confirmed` with both views in the note.
+disagrees, have it **undo its own fix**: edit its own hunks back, delete only files it created, then
+`git diff <BASE>` on its files shows none of its changes. Never `git checkout`, `restore` or `stash`: the
+same file can hold another finding's fix or the user's work. The finding becomes `confirmed`, with both
+views in the note.
 
 ---
 
@@ -459,37 +524,27 @@ If any agent applied at least one fix, run the project's static check:
 <PROFILE>.verify.analyze
 ```
 
-**Then decide whether to run tests, from the shape of what you fixed.** A finding that
-carries a `reproduction` is a bug: the fix is *supposed* to change behaviour, and analyze
-plus the reproduction is reasonable evidence. A finding with **no** `reproduction` is a
-cleanup from `/audit:clean`, and its entire claim is that behaviour did **not**
-change — which a static analyzer cannot check at all. A wrong simplification compiles
-perfectly.
-
-**A bug fix needs a test that pins it.** When the repo's instructions (CLAUDE.md or equivalent)
-have a rule about tests for fixes, follow it. Otherwise the default is: the agent that fixes a
-finding with a `reproduction` first turns that reproduction into an automated test, runs it and
-sees it fail, then applies the fix and sees it pass. It records the test's path in the ledger
-note ("Pinned by <file>"). When no host test can reproduce it (native or device-only code), the
-note says "Not pinned: <reason>" instead. A written reproduction alone is not proof. Run every
-test added or changed this way before reporting the fix as done.
-
-So: if **any** applied fix came from a finding without a `reproduction`, also run
+Then the tests, whatever was fixed: an analyzer cannot see a behaviour change, and a bug fix can
+break something else as easily as a cleanup.
 
 ```bash
 <PROFILE>.verify.test
 ```
 
-and treat a failure as that fix being wrong, not as a flaky suite. Name the finding whose
-fix most likely caused it and say plainly that the tree is red.
+- Any cleanup among the fixes: the whole suite. Its entire claim is that behaviour did not change.
+- Bug fixes only: the pinning tests, and the tests of the code that changed and of its callers. The
+  whole suite when it takes a few minutes, or when the repo asks for it.
+- The repo's or the user's rules on running tests (concurrency, one heavy job at a time) win.
+- No tests in the repo: the type check and the build instead, and say so. Toolchain missing: say that
+  behaviour was **not** verified and that the suite must run before a commit.
 
-If the repo has no tests, run the type check and the build instead, and say so. If you cannot
-run the tests (toolchain missing in this session), do not quietly skip it:
-state in your output that behaviour-preservation was **not** verified and that the suite
-must be run before committing.
-
-Report any new errors/warnings and tie them back to the finding(s) whose fix introduced
-them. If a fix broke analysis or tests, surface it — do not silently leave the tree broken.
+**When something is red**, find out whose it is before you blame a fix: run just the failing tests or
+the failing check on `<BASE>`, in a temporary worktree (`git worktree add --detach <path> <BASE>`,
+removed after). Red there too: it was red before, report it and
+go on. Otherwise tie it to a fix, send it back to that agent once (`SendMessage`), and check again.
+Still red: that agent undoes its own fix as in Phase 4b, the finding becomes `confirmed` with the
+failure in the note, and you run the check again. Never leave the tree red without saying so, and
+never weaken a test to get it green.
 
 **In doubt here too?** If a failure cannot be clearly tied to one fix, or you are unsure
 whether a fix is wrong or the test encoded the old buggy behaviour, dispatch one `opus`
@@ -507,13 +562,15 @@ This is what makes the next run cheaper. Map each agent's status to a ledger sta
 
 | Agent status | Ledger state | Why |
 |---|---|---|
-| CONFIRMED + fix applied, not on main yet | `fixed-pending` | Promoted by `land` once the change is on main. |
+| CONFIRMED + fix applied and verified, not on main yet | `fixed-pending` | Promoted by `land` once the change is on main. |
 | CONFIRMED + fix applied and on main | `fixed --commit=<sha>` | A later reappearance is a genuine regression. The tool refuses a commit that is not on main. |
 | PARTIALLY VALID + fix applied | as above, plus `--partial="<sites left alone, and why>"` | Seen again, it is shown with that reason, not as a regression. If the rest should still be fixed, use `confirmed` instead. |
+| Fix undone (review or verification failed) | `confirmed` | Still real, still there. The note says what broke. |
+| Fix applied, verification could not run | `fixed-pending` | Start the note with "NOT VERIFIED:". |
 | CONFIRMED — manual fix required | `confirmed` | Stays open, but is no longer "new" next run. |
-| ALREADY FIXED | `fixed` (`fixed-pending` if only on a branch) | Add `--commit=<sha>` when you know it. |
+| ALREADY FIXED | `fixed` (`fixed-pending` if only on a branch) | Needs the commit or the guard that fixed it. Add `--commit=<sha>` when you know it. |
 | FALSE POSITIVE | `dismissed` | Never surfaces again. |
-| NOT FOUND | `dismissed` | Never surfaces again. |
+| NOT FOUND | `new`, note "not found in <checkout> at <sha>" | Not finding the code is no proof there is no bug. If history shows main removed it: `fixed --commit=<sha>`. |
 | UNSURE, last reviewer still low, finding looks real | `confirmed` | Open, needs a human decision. |
 | UNSURE, last reviewer still low, existence undecided | `new` | Resurfaces next run; the note records the open question. |
 
@@ -554,11 +611,13 @@ Phase 7, so the user can overrule any of them.
 A fix nobody merges is not a fix. When Phase 5 is green:
 
 1. Follow the repo's and the user's rules on commits. If they allow a commit, commit the fixes
-   on their branch and run `set` again with `--commit=<sha>`. If they do not, leave the changes
+   on their branch and run `set` again with `--commit=<sha>` (it keeps the branch, worktree and
+   partial note; `--partial=""` clears that note once nothing is left alone). If they do not, leave the changes
    and say exactly where they are.
 2. If the user's rules allow merging this kind of change, bring the branch up to date with
    main, run analyze and the tests on the result, merge, then `<LEDGER> land`. After a rebase
-   with conflicts the commit changed: `set` the new sha first.
+   with conflicts, or a squash merge, the commit changed: `set` the new sha first, or the entry
+   waits forever.
 3. If main cannot take it now (another session has those files uncommitted), stop there. Never
    stash, commit or overwrite someone else's work to get your merge through.
 
@@ -589,12 +648,13 @@ Ledger: the state written in Phase 6. **Every row must have one.**
 - On main: N · pending: N (branch or worktree)
 - Diff review: N ok, N sent back, N reverted
 - Confirmed but needs manual fix: N
-- Not actionable (already fixed / not found / false positive): N
+- Not actionable (already fixed / false positive): N · not found, still open: N · held back: N (why)
+- Pinned by a test: N · not pinned: N (reasons)
 - Unsure findings: N (settled by you N, by opus N, by Fable N, still unsure N)
 - Fable calls used: N / 2
 - Analyze (`<cmd>`): clean / N new issues / not run
-- Tests (`<cmd>`): passed / N failures / not run (no cleanup fixes applied) / **not run — behaviour preservation unverified**
-- Ledger updated: N → `fixed`, N → `fixed-pending`, N → `confirmed`, N → `dismissed`
+- Tests (`<cmd>`, whole suite or which part): passed / N failures, of which red before: N / **not run — behaviour unverified**
+- Ledger updated: N → `fixed`, N → `fixed-pending`, N → `confirmed`, N → `new`, N → `dismissed`
 
 ### Overrule
 ```

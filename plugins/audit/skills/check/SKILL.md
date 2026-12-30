@@ -1,6 +1,6 @@
 ---
 name: check
-description: Review all uncommitted changes for regressions, bad implementation, and code smells before committing
+description: Review the uncommitted changes (staged, unstaged, new files) for regressions, broken implementation and code smells. Use before a commit, or when the user asks to check or review their current changes. One agent, no fixes. For a whole branch or a repo use audit:bugs.
 allowed-tools: Bash, Read, Grep, Glob
 ---
 
@@ -12,12 +12,13 @@ Before judging anything, load the conventions this repo actually holds itself to
 
 1. Read `CLAUDE.md` / `AGENTS.md` (root and nested) if present: language and platform floors, architectural invariants, generated files that must never be hand-edited, forbidden patterns.
 2. Note the stack from the changed files themselves (language, framework, test runner, lint config).
-3. A "violation" is only a violation against **this** project's stated rules or its surrounding code, never against your own stylistic preferences.
+3. If `.claude/audit/profile.md` exists, read its `# Constraints` and `# Never flag`: what is listed there as intended is not a finding.
+4. A "violation" is only a violation against **this** project's stated rules or its surrounding code, never against your own stylistic preferences.
 
 ## Phase 1: Gather the Changes
 
-1. Run `git status` to see what changed (modified, staged, untracked).
-2. Run `git diff` (unstaged) and `git diff --cached` (staged) to see the actual edits.
+1. Run `git status -uall` to see what changed (modified, staged, untracked, every file of a new folder).
+2. Run `git diff --cached` (staged) and `git diff` (unstaged) to see the actual edits. A file in both has two versions: the commit takes the staged one (`git show :<path>`). Judge that one, and report a problem that only the unstaged edit repairs.
 3. For untracked files, read them in full.
 4. Run `git log --oneline -5` for recent context on the work in progress.
 
@@ -114,7 +115,11 @@ Before including ANY finding, verify:
 3. ✅ Can I name the concrete trigger and impact?
 4. ✅ Would I bet money this is a real problem?
 
-After listing findings, re-read each with fresh eyes and remove any with doubt. Better 2 real issues than 10 maybes.
+After listing findings, re-read each with fresh eyes and remove any with doubt. Better 2 real issues than 10 maybes. A doubt you cannot settle is not a finding, but do not drop it silently: give it one line under "Not certain", with what would settle it.
+
+## Checks
+
+Run the fast static check of the project (lint, type check: `verify_analyze` in the profile, CLAUDE.md or CI) and the tests of the changed files when they take about a minute or less. Never fix anything here. What you did not run, name in the verdict.
 
 ## 📊 Visual Summary (REQUIRED)
 
@@ -128,9 +133,10 @@ End with:
 | 1 | 🔴 | 💥 | file.ext:123 | Brief description |
 
 **Total**: X findings (Y high, Z medium)
-**Discarded**: N false positives removed during review
+**Not certain**: one line each, `file:line`, the doubt and what would settle it (or "none")
+**Checks**: `<command>` passed / failed / not run, and why
 **Files reviewed**: list of changed files you traced
-**Verdict**: ✅ Safe to commit / ⚠️ Fix before committing
+**Verdict**: ✅ No problem found in the review / ⚠️ Fix before committing
 ```
 
 If there are no uncommitted changes, say so and stop. Begin now: load the project's rules, gather the diff, read in context, verify, report only what you're certain about.

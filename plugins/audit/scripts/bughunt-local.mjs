@@ -176,7 +176,7 @@ async function cmdStep(flags) {
     state.attempts[id] = attempts + 1
     const briefPath = join(dir, 'briefs', id + '.md')
     writeFileSync(briefPath, renderBrief(prompt, opts.schema, resultPath, priorErrors))
-    jobs.push({ id, label: opts.label || id, model: opts.model || 'sonnet', phase: opts.phase || '', brief: briefPath, result: resultPath, retry: attempts > 0 })
+    jobs.push({ id, label: opts.label || id, model: opts.model || 'sonnet', effort: opts.effort || 'medium', phase: opts.phase || '', brief: briefPath, result: resultPath, retry: attempts > 0 })
     return never
   }
 

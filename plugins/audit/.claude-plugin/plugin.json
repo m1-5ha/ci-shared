@@ -1,7 +1,7 @@
 {
   "name": "audit",
   "displayName": "Audit",
-  "version": "2.0.0",
+  "version": "2.1.0",
   "description": "Code audits that remember their verdicts: a multi-agent bug hunt, a maintenance audit (what can be deleted or merged without changing behaviour), a validate-and-fix pipeline, a per-project profile, and a review before commit.",
   "author": { "name": "m1-5ha" },
   "license": "MIT",
