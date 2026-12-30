@@ -1,0 +1,9 @@
+{
+  "name": "code-maintenance",
+  "displayName": "Code maintenance",
+  "version": "1.0.0",
+  "description": "Multi-agent audit of what can be deleted, merged or made smaller without changing behaviour. Readers read their share of the code in full, validators check the risky findings, and a per-project ledger remembers coverage and verdicts in .claude/audit/.",
+  "author": { "name": "m1-5ha" },
+  "license": "MIT",
+  "keywords": ["code-audit", "dead-code", "refactoring", "multi-agent"]
+}
