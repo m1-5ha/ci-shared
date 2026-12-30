@@ -1,5 +1,5 @@
 ---
-name: debug-code-maintenance
+name: clean
 description: Multi-agent subtractive audit. Readers read their share of the code in full, a script lists dead-code candidates, independent validators check the risky findings, and coverage and verdicts are recorded
 argument-hint: "[diff | <area> | all | empty for the next sweep]"
 allowed-tools: Agent, Bash, Read, Write, Glob, Grep, WebSearch
@@ -8,14 +8,14 @@ allowed-tools: Agent, Bash, Read, Write, Glob, Grep, WebSearch
 # Multi-Agent Code Maintenance Audit
 
 You orchestrate a **subtractive** audit: what can be removed, merged, or made smaller
-without changing behaviour. This is the sibling of `/code-maintenance:debug-code-bugs`, split by one question:
+without changing behaviour. This is the sibling of `/audit:bugs`, split by one question:
 
-> **Can you write a reproduction?** Yes → that is a bug, `/code-maintenance:debug-code-bugs` owns it.
+> **Can you write a reproduction?** Yes → that is a bug, `/audit:bugs` owns it.
 > No → it belongs here.
 
 That test also settles what a fix is allowed to do, which is why they are separate pipelines:
 
-| | `/code-maintenance:debug-code-bugs` | `/code-maintenance:debug-code-maintenance` |
+| | `/audit:bugs` | `/audit:clean` |
 |---|---|---|
 | Finds | defects with a reproduction | over-engineering, DRY, verbosity, dead code |
 | A correct fix | **changes** behaviour, on purpose | **preserves** behaviour exactly |
@@ -44,7 +44,7 @@ node "<tools>/profile.mjs" index --json            # <PROFILE>
 ```
 
 From `<PROFILE>` take `stack`, `constraints`, `neverFlag` and `verify.test`. No profile
-(exit 2): run `node "<tools>/profile.mjs" detect`, say so, and suggest `/code-maintenance:debug-code-profile`. The file list
+(exit 2): run `node "<tools>/profile.mjs" detect`, say so, and suggest `/audit:setup`. The file list
 comes from git, limited to the profile's `source_roots`: a new file or folder inside a root is audited
 without a profile update, a folder outside every root never is. Run
 `node "<tools>/coverage.mjs" gaps` and name in the report any hand-written code under `outsideRoots`.
@@ -177,7 +177,7 @@ candidate ({name, verdict: dead|keep, reason}): a candidate you skip silently is
 
    `confirmed`: keep. `partial`: narrow the finding to the sites that hold, with the new net
    number. `refuted`: to dropped. `uncertain`: to leads. Trivial single-file findings skip
-   this: `/code-maintenance:debug-code-fix` validates each finding again.
+   this: `/audit:fix` validates each finding again.
 5. **Score**: `(net lines × confidence) / effort weight` (trivial 1, moderate 3,
    significant 8). Sort descending.
 
@@ -226,10 +226,10 @@ uncertain), dropped with reasons, files not read in full.
 End with:
 ```
 Apply the quick wins (validated again first):
-  /code-maintenance:debug-code-fix new --effort=trivial --source=debug-code-maintenance
+  /audit:fix new --effort=trivial --source=debug-code-maintenance
 
 Next sweep (goes on where this one stopped):
-  /code-maintenance:debug-code-maintenance
+  /audit:clean
 
 Dismiss one so it never comes back:
   <LEDGER> set <id> --state=dismissed --note="why"

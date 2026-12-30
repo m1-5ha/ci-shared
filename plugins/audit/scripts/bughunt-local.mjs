@@ -1,10 +1,10 @@
 #!/usr/bin/env node
 /**
- * Local driver for the debug-code-bughunt workflow, for sessions that have no
+ * Local driver for the bughunt workflow, for sessions that have no
  * Workflow tool (IDE extension, SDK hosts, some CLI builds).
  *
  * HOW IT STAYS FAITHFUL
- * It runs the SAME engine file (../workflows/debug-code-bughunt.js) in
+ * It runs the SAME engine file (../workflows/bughunt.js) in
  * Node, with the workflow globals shimmed. `agent()` is backed by a run
  * directory: an agent whose result file exists returns that result, an agent
  * without one becomes a JOB (its exact prompt written to a brief file) and its
@@ -32,7 +32,7 @@ import { basename, dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
 const MAX_ATTEMPTS = 2
-const DEFAULT_WORKFLOW = join(dirname(fileURLToPath(import.meta.url)), '..', 'workflows', 'debug-code-bughunt.js')
+const DEFAULT_WORKFLOW = join(dirname(fileURLToPath(import.meta.url)), '..', 'workflows', 'bughunt.js')
 
 function parseFlags(argv) {
   const flags = {}
@@ -140,7 +140,7 @@ function cmdInit(flags) {
   const root = (flags.root && flags.root !== true) ? resolve(String(flags.root))
     : (process.platform === 'win32' ? tmpdir() : '/tmp')
   const stamp = new Date().toISOString().replace(/[:.]/g, '-')
-  const dir = join(root, 'debug-code-bughunt', basename(process.cwd()) + '-' + stamp)
+  const dir = join(root, 'bughunt', basename(process.cwd()) + '-' + stamp)
   mkdirSync(join(dir, 'briefs'), { recursive: true })
   mkdirSync(join(dir, 'results'), { recursive: true })
   writeJson(join(dir, 'args.json'), args)

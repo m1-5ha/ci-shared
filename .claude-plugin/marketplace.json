@@ -10,9 +10,10 @@
       "description": "Software factory: sizes each change, runs spec, test-first implementation and specialist reviews to match, and blocks the end of a turn until the project's gate is green."
     },
     {
-      "name": "code-maintenance",
-      "source": "./plugins/code-maintenance",
+      "name": "audit",
+      "source": "./plugins/audit",
       "description": "Code audits that remember their verdicts: a multi-agent bug hunt, a maintenance audit (what can be deleted or merged without changing behaviour), a validate-and-fix pipeline, a per-project profile, and a review before commit."
     }
-  ]
+  ],
+  "renames": { "code-maintenance": "audit" }
 }

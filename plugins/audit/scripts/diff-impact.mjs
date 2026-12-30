@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 // diff-impact.mjs: map uncommitted changes to the symbols they touch and the
 // code that calls those symbols, from the repo's local codegraph index
-// (.codegraph/codegraph.db). Used by /code-maintenance:debug-code-bugs in `diff` scope so the
+// (.codegraph/codegraph.db). Used by /audit:bugs in `diff` scope so the
 // scanners get the blast radius of a change, not only the changed files.
 //
 //   node diff-impact.mjs [--base=HEAD] [--depth=2] [--json]

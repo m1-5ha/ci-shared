@@ -44,3 +44,14 @@ diff and merge it by hand.
 
 Every caller run starts with a `Secrets valid` job: a missing secret, or a merge
 token that cannot read the repo, fails it in seconds with the fix in the message.
+
+## Claude Code plugin: audit
+
+The `audit` plugin finds bugs and dead code with several agents, remembers every verdict per
+project, and fixes only confirmed findings. Commands: `/audit:setup`, `/audit:bugs`,
+`/audit:clean`, `/audit:fix`, `/audit:check`. Details: [`plugins/audit/README.md`](plugins/audit/README.md).
+
+```text
+/plugin marketplace add m1-5ha/ci-shared
+/plugin install audit@m1-5ha
+```

@@ -1,13 +1,13 @@
 ---
-name: debug-code-profile
-description: Create or refresh this repo's audit profile — the one file that makes the generic debug-code-* commands aware of this codebase's stack, subsystems, and invariants
+name: setup
+description: Create or refresh this repo's audit profile — the one file that makes the generic audit commands aware of this codebase's stack, subsystems, and invariants
 argument-hint: "[refresh | validate]   (bare = create if missing)"
 allowed-tools: Bash, Read, Write, Edit, Glob, Grep, AskUserQuestion
 ---
 
 # Repo Audit Profile
 
-The `/debug-code-*` commands ship as a generic engine that knows nothing about any
+The `/audit:*` commands ship as a generic engine that knows nothing about any
 particular repo. This command writes the one file that binds it to **this** one:
 
 ```
@@ -184,7 +184,7 @@ generic triage.
 
 Written to `.claude/audit/profile.md` — review it, then commit.
 
-▶︎ Next: /code-maintenance:debug-code-bugs
+▶︎ Next: /audit:bugs
 ```
 
 Close by naming, in one line, the biggest remaining gap — a subsystem with no

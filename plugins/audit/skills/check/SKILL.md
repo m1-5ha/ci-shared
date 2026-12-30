@@ -1,5 +1,5 @@
 ---
-name: debug-commit
+name: check
 description: Review all uncommitted changes for regressions, bad implementation, and code smells before committing
 allowed-tools: Bash, Read, Grep, Glob
 ---

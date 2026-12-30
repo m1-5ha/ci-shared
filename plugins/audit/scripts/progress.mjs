@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// Live progress viewer for a background Workflow run (debug-code-bughunt et al).
+// Live progress viewer for a background Workflow run (bughunt et al).
 //
 // Why this exists: a workflow's log() narrator lines render in the terminal
 // `/workflows` progress tree, which does not exist in the VSCode extension. The

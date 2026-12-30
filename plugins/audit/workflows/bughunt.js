@@ -1,7 +1,7 @@
 export const meta = {
-  name: 'debug-code-bughunt',
+  name: 'bughunt',
   description: 'Stack-agnostic parallel bug hunt driven by a per-repo profile: full-read specialists, then one independent validator per finding (find -> validate -> rank)',
-  whenToUse: 'Invoked by the /code-maintenance:debug-code-bugs slash command after it resolves scope and loads the repo profile. Pass args.profile (from `profile.mjs index --json`), plus optional args.scanners / args.scopeNote / args.scopeLabel / args.suppressionPrompt / args.discoveryRuns.',
+  whenToUse: 'Invoked by the /audit:bugs slash command after it resolves scope and loads the repo profile. Pass args.profile (from `profile.mjs index --json`), plus optional args.scanners / args.scopeNote / args.scopeLabel / args.suppressionPrompt / args.discoveryRuns.',
   phases: [
     { title: 'Scan', detail: 'in-scope specialists read their subsystem in full, in parallel' },
     { title: 'Discovery', detail: 'open-ended fresh-eyes passes that look BEYOND the profile checklist' },
@@ -143,8 +143,8 @@ const PROFILE_SCANNERS = Array.isArray(profile.scanners) ? profile.scanners : []
 if (!PROFILE_SCANNERS.length) {
   throw new Error(
     'No scanners in args.profile. The engine is stack-agnostic and cannot invent subsystems.\n' +
-    'Run `/code-maintenance:debug-code-profile` in the target repo to create .claude/audit/profile.md, ' +
-    'then re-run /code-maintenance:debug-code-bugs.'
+    'Run `/audit:setup` in the target repo to create .claude/audit/profile.md, ' +
+    'then re-run /audit:bugs.'
   )
 }
 

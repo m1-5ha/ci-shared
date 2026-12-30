@@ -1,6 +1,6 @@
 ---
-name: debug-code-bugs
-description: Multi-agent deep code review — loads this repo's audit profile, resolves scope (diff scope widened to callers via the local codegraph index), runs the debug-code-bughunt workflow (full-read specialists + one independent validator per finding) and presents the confirmed defects
+name: bugs
+description: Multi-agent deep code review — loads this repo's audit profile, resolves scope (diff scope widened to callers via the local codegraph index), runs the bughunt workflow (full-read specialists + one independent validator per finding) and presents the confirmed defects
 argument-hint: "[diff | <scanner-key or area> | empty for full scan]"
 allowed-tools: Workflow, Agent, Bash, Read, Write, Glob, Grep
 ---
@@ -8,7 +8,7 @@ allowed-tools: Workflow, Agent, Bash, Read, Write, Glob, Grep
 # Multi-Agent Deep Code Review
 
 You run a precision bug hunt for this repo: load the repo profile, resolve scope, run
-the `debug-code-bughunt` engine (parallel specialists that read their files in full,
+the `bughunt` engine (parallel specialists that read their files in full,
 then one independent Opus validator per finding), record the result in the ledger,
 and present what was confirmed.
 
@@ -35,8 +35,8 @@ Keep the JSON as `<PROFILE>`.
 | Exit | Meaning | Do |
 |---|---|---|
 | 0 | Loaded | State the stack and scanner keys in one line, continue. |
-| 2 | No profile | Stop. The engine cannot invent subsystems. Tell the user to run `/code-maintenance:debug-code-profile` once, and offer to run it now. |
-| 1 / warnings | Malformed | Show stderr. If scanners still parsed, offer to continue degraded; otherwise route to `/code-maintenance:debug-code-profile`. |
+| 2 | No profile | Stop. The engine cannot invent subsystems. Tell the user to run `/audit:setup` once, and offer to run it now. |
+| 1 / warnings | Malformed | Show stderr. If scanners still parsed, offer to continue degraded; otherwise route to `/audit:setup`. |
 
 Also read the repo's `CLAUDE.md` and `.claude/CLAUDE.md` if present; Phase 2 needs
 them to recognise documented intentional behaviour.
@@ -60,7 +60,7 @@ lane, trace it from its entry points"). When unsure, include the extra scanner.
 folder stays unread until the profile names it. On a full scan run
 `node "<tools>/coverage.mjs" gaps`. When `withoutScanner.lines` is above 0, add to `scopeNote`,
 "Scanners: keep to your section. Discovery passes: no scanner covers these files, read them first: \<largest\>", and
-report the number under Profile gaps with `/code-maintenance:debug-code-profile refresh` as the fix.
+report the number under Profile gaps with `/audit:setup refresh` as the fix.
 
 State the scope in one line, e.g. `Scope: diff, scanners 2A 2H (4 changed files) · stack: <stack>`.
 
@@ -113,7 +113,7 @@ run the same engine file and return the same object. Say which one you are using
 ### 1A: Workflow tool
 
 Call **Workflow** with
-`scriptPath: "${CLAUDE_PLUGIN_ROOT}/workflows/debug-code-bughunt.js"` and the args above. It runs in the
+`scriptPath: "${CLAUDE_PLUGIN_ROOT}/workflows/bughunt.js"` and the args above. It runs in the
 background and returns the result object. In an IDE the `/workflows` progress tree is
 not shown; follow along with `node "<tools>/progress.mjs" --watch`. If the launching
 process exits, relaunch with `Workflow({scriptPath, resumeFromRunId})`; finished
@@ -163,7 +163,7 @@ Drop a shipped finding that contradicts the repo's `CLAUDE.md` or the profile's
 Surface every `coverage[].not_reached` and every `profileGaps` entry.
 
 Do not promote an `uncertain` finding or a `lead` yourself. They go under their own
-headings so the user can send them to `/code-maintenance:debug-code-fix`, which validates again.
+headings so the user can send them to `/audit:fix`, which validates again.
 
 ## PHASE 2.5: Record into the ledger
 
@@ -188,7 +188,7 @@ It prints these buckets. Present findings by these, not by the raw `shipped` lis
 | `suppressed` | Matched a dismissal | Count only. |
 
 Use the first 8 characters of each `fingerprint` as the finding ID, so the user can
-act on it with `ledger.mjs set` or `/code-maintenance:debug-code-fix`. List `suppressed` entries whose
+act on it with `ledger.mjs set` or `/audit:fix`. List `suppressed` entries whose
 `matchStrength` is `near` or `symbol` under "Suppressed by fuzzy match" with their
 `matchReason`, so the user can overrule them.
 
@@ -261,7 +261,7 @@ turns a one-off catch into a check that runs every time:
 - `<novel_category>` — `file.ext:LINE` ([shipped | also-noted]) — one clause. → "Add INV-X to scanner `<key>` in `.claude/audit/profile.md`."
 
 ### 🔧 Profile gaps (only if `profileGaps` is non-empty)
-- `<scanner>` — <gap>. → `/code-maintenance:debug-code-profile refresh`.
+- `<scanner>` — <gap>. → `/audit:setup refresh`.
 
 ### Coverage gaps (only if any `not_reached`)
 - `<key>` did not reach: journey 3 (reason).
@@ -280,10 +280,10 @@ turns a one-off catch into a check that runs every time:
 ## ▶︎ Next
 
 Validate + auto-fix, worst first:
-  /code-maintenance:debug-code-fix new --severity=CRITICAL,HIGH --source=debug-code-bugs
+  /audit:fix new --severity=CRITICAL,HIGH --source=debug-code-bugs
 
 Pick from what is pending:
-  /code-maintenance:debug-code-fix
+  /audit:fix
 
 Dismiss one for good:
   node "<tools>/ledger.mjs" set <id> --state=dismissed --note="why"
@@ -293,7 +293,7 @@ Dismiss one for good:
 ---
 
 ## Rules
-1. No profile, no hunt: route to `/code-maintenance:debug-code-profile`.
+1. No profile, no hunt: route to `/audit:setup`.
 2. Scope comes from the profile's scanner keys, never a hardcoded list.
 3. Run the engine once (1A or 1B). In 1A, do not spawn agents yourself; in 1B, spawn
    exactly the jobs the driver lists and nothing else.

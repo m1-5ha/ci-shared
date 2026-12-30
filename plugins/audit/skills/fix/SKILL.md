@@ -1,5 +1,5 @@
 ---
-name: debug-code-fix
+name: fix
 description: Validate each finding with an independent agent and auto-fix only the confirmed ones, writing every verdict back to the ledger
 argument-hint: "[new | latest | confirmed | <id>[,<id>] | pasted findings]   (+ --effort=trivial --severity=HIGH --source=NAME)"
 allowed-tools: Agent, SendMessage, Bash, Read, Glob, Grep, AskUserQuestion
@@ -52,7 +52,7 @@ Capture as `<PROFILE>`. You need four things from it, and you must not invent th
 
 If there is **no profile** (exit 2), you can still run: validation works from the
 finding text alone. But say so explicitly in your opening line, and note that fixes
-will be checked against generic conventions only. Suggest `/code-maintenance:debug-code-profile`.
+will be checked against generic conventions only. Suggest `/audit:setup`.
 If `verify.analyze` / `verify.test` are unknown, discover them from the repo
 (`package.json` scripts, `Makefile`, `.github/workflows/*.yml`) before Phase 5 — do not
 skip verification silently.
@@ -181,8 +181,8 @@ match `<selector>`" plus the current `<LEDGER> stats`, and stop. Do not fall bac
 ### Pasted findings (fallback path)
 
 If the argument is free text, split it into **discrete findings**. Handle any shape:
-numbered lists, `Finding N:` headers, markdown sections from a `/code-maintenance:debug-code-bugs` or
-`/code-maintenance:debug-code-maintenance` report, bullets, blocks separated by `---`, or a JSON array.
+numbered lists, `Finding N:` headers, markdown sections from a `/audit:bugs` or
+`/audit:clean` report, bullets, blocks separated by `---`, or a JSON array.
 
 Keep each finding's full text verbatim (paths, line numbers, claimed behavior, severity).
 If you genuinely cannot tell where one finding ends and the next begins, treat the whole
@@ -462,7 +462,7 @@ If any agent applied at least one fix, run the project's static check:
 **Then decide whether to run tests, from the shape of what you fixed.** A finding that
 carries a `reproduction` is a bug: the fix is *supposed* to change behaviour, and analyze
 plus the reproduction is reasonable evidence. A finding with **no** `reproduction` is a
-cleanup from `/code-maintenance:debug-code-maintenance`, and its entire claim is that behaviour did **not**
+cleanup from `/audit:clean`, and its entire claim is that behaviour did **not**
 change — which a static analyzer cannot check at all. A wrong simplification compiles
 perfectly.
 
