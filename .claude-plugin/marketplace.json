@@ -12,7 +12,7 @@
     {
       "name": "code-maintenance",
       "source": "./plugins/code-maintenance",
-      "description": "Multi-agent audit of what can be deleted, merged or made smaller without changing behaviour. Remembers coverage and verdicts per project."
+      "description": "Code audits that remember their verdicts: a multi-agent bug hunt, a maintenance audit (what can be deleted or merged without changing behaviour), a validate-and-fix pipeline, a per-project profile, and a review before commit."
     }
   ]
 }

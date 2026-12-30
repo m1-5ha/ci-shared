@@ -508,7 +508,7 @@ function main(argv) {
 
   const profile = loadProfile()
   if (!profile) {
-    process.stderr.write(`No profile at ${PROFILE_REL}. Run \`node profile.mjs scaffold\` for a starter one.\n`)
+    process.stderr.write(`No profile at ${PROFILE_REL}. Run \`/code-maintenance:debug-code-profile\` to create one.\n`)
     return 2
   }
 

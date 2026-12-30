@@ -1,9 +1,9 @@
 {
   "name": "code-maintenance",
   "displayName": "Code maintenance",
-  "version": "1.1.0",
-  "description": "Multi-agent audit of what can be deleted, merged or made smaller without changing behaviour. Readers read their share of the code in full, validators check the risky findings, and a per-project ledger remembers coverage and verdicts in .claude/audit/.",
+  "version": "1.2.0",
+  "description": "Code audits that remember their verdicts: a multi-agent bug hunt, a maintenance audit (what can be deleted or merged without changing behaviour), a validate-and-fix pipeline, a per-project profile, and a review before commit.",
   "author": { "name": "m1-5ha" },
   "license": "MIT",
-  "keywords": ["code-audit", "dead-code", "refactoring", "multi-agent"]
+  "keywords": ["code-audit", "bug-hunt", "dead-code", "refactoring", "multi-agent"]
 }

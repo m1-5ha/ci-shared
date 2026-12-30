@@ -1,32 +1,36 @@
 # code-maintenance (Claude Code plugin)
 
-A subtractive audit: what can be deleted, merged or made smaller with identical behaviour.
-It reports findings and records them. It never edits the code.
+Code audits for any stack that remember what you already decided. Two audits, one fixer, one
+shared memory per project.
 
 ## What you get
 
 | Piece | Kind | What it does |
 |---|---|---|
-| `/code-maintenance:debug-code-maintenance [diff \| <area> \| all]` | skill | Plans a sweep, runs the readers and validators, records and presents the findings. |
+| `/code-maintenance:debug-code-profile` | skill | Writes the project profile: stack, subsystems, invariants. Run it once first. |
+| `/code-maintenance:debug-code-bugs [diff \| <area>]` | skill | Finds defects with a reproduction. Needs the profile. |
+| `/code-maintenance:debug-code-maintenance [diff \| <area> \| all]` | skill | Finds what can be deleted, merged or made smaller with identical behaviour. |
+| `/code-maintenance:debug-code-fix [new \| latest \| <id>]` | skill | Validates each finding again, fixes the confirmed ones, records every verdict. |
+| `/code-maintenance:debug-commit` | skill | Reviews the uncommitted changes before a commit. |
+| `debug-code-bughunt.js` | workflow | The bug hunt's agents. Started by `debug-code-bugs`. |
 | `coverage.mjs` | script | Splits the source between readers and records which files the transcripts prove were read in full. |
 | `deadcode.mjs` | script | Lists dead-code candidates in any stack, by counting words. |
 | `deadcode.dart` | script | Lists dead-code candidates in a Dart package, from the resolved AST. |
 | `ledger.mjs` | script | Remembers findings and verdicts, so a dismissed finding does not come back. |
-| `profile.mjs` | script | Detects the stack, and reads the optional project profile. |
+| `profile.mjs` | script | Detects the stack, and reads the project profile. |
 | `diff-impact.mjs` | script | Maps uncommitted changes to the symbols they touch and their callers. Needs `sqlite3` and a codegraph index. |
 | `progress.mjs` | script | Shows the live progress of a background workflow run. |
-| `bughunt-local.mjs` | script | Runs a bug-hunt workflow file in sessions without the Workflow tool. The workflow is not in this plugin: pass it with `--workflow=FILE`. |
+| `bughunt-local.mjs` | script | Runs the same bug hunt in sessions without the Workflow tool. |
 | `templates/profile.example.md` | template | A worked project profile. |
 
-With no argument, a run takes up to 8 readers of 9,000 lines each, plus a duplication agent,
-a dead-code judge and the validators, all on `opus`. The next run goes on where it stopped.
-The audit itself does not use the last three scripts: they serve bug-hunt commands that share
-its profile and ledger.
+Only `debug-code-fix` edits code. Agents run on `opus`: a maintenance sweep takes up to 8 readers
+of 9,000 lines each plus validators, and goes on where the last one stopped. A bug hunt takes one
+agent per scanner of the profile, 2 discovery agents and one validator per finding.
 
 ## Per project
 
 ```
-.claude/audit/profile.md      optional: stack, source roots, constraints, what never to flag
+.claude/audit/profile.md      stack, subsystems and invariants, source roots, constraints, what never to flag
 .claude/audit/ledger.json     findings and verdicts
 .claude/audit/coverage.json   files read in full, by content hash
 .claude/audit/last-run.json   the last run's raw findings
@@ -34,7 +38,6 @@ its profile and ledger.
 ```
 
 `last-run.json` and `runs/` are worth a line in the project's `.gitignore`.
-Print a starter profile with `node <plugin>/scripts/profile.mjs scaffold`.
 
 To prove what was read, `coverage.mjs record` reads the session transcripts Claude Code keeps
 in `~/.claude/projects` on your machine. Another folder: `--transcripts=DIR`.

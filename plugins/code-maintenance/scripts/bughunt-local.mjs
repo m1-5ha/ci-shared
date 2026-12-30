@@ -4,7 +4,7 @@
  * Workflow tool (IDE extension, SDK hosts, some CLI builds).
  *
  * HOW IT STAYS FAITHFUL
- * It runs the SAME engine file (~/.claude/workflows/debug-code-bughunt.js) in
+ * It runs the SAME engine file (../workflows/debug-code-bughunt.js) in
  * Node, with the workflow globals shimmed. `agent()` is backed by a run
  * directory: an agent whose result file exists returns that result, an agent
  * without one becomes a JOB (its exact prompt written to a brief file) and its
@@ -27,11 +27,12 @@
  */
 import { createHash } from 'node:crypto'
 import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync, appendFileSync } from 'node:fs'
-import { homedir, tmpdir } from 'node:os'
-import { basename, join, resolve } from 'node:path'
+import { tmpdir } from 'node:os'
+import { basename, dirname, join, resolve } from 'node:path'
+import { fileURLToPath } from 'node:url'
 
 const MAX_ATTEMPTS = 2
-const DEFAULT_WORKFLOW = join(homedir(), '.claude', 'workflows', 'debug-code-bughunt.js')
+const DEFAULT_WORKFLOW = join(dirname(fileURLToPath(import.meta.url)), '..', 'workflows', 'debug-code-bughunt.js')
 
 function parseFlags(argv) {
   const flags = {}
