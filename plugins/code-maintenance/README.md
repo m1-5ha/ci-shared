@@ -13,9 +13,15 @@ It reports findings and records them. It never edits the code.
 | `deadcode.dart` | script | Lists dead-code candidates in a Dart package, from the resolved AST. |
 | `ledger.mjs` | script | Remembers findings and verdicts, so a dismissed finding does not come back. |
 | `profile.mjs` | script | Detects the stack, and reads the optional project profile. |
+| `diff-impact.mjs` | script | Maps uncommitted changes to the symbols they touch and their callers. Needs `sqlite3` and a codegraph index. |
+| `progress.mjs` | script | Shows the live progress of a background workflow run. |
+| `bughunt-local.mjs` | script | Runs a bug-hunt workflow file in sessions without the Workflow tool. The workflow is not in this plugin: pass it with `--workflow=FILE`. |
+| `templates/profile.example.md` | template | A worked project profile. |
 
 With no argument, a run takes up to 8 readers of 9,000 lines each, plus a duplication agent,
 a dead-code judge and the validators, all on `opus`. The next run goes on where it stopped.
+The audit itself does not use the last three scripts: they serve bug-hunt commands that share
+its profile and ledger.
 
 ## Per project
 
